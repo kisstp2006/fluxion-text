@@ -309,7 +309,7 @@ test "editDistance is symmetric" {
 }
 
 test "editDistance rejects overlong input" {
-    const long = "a" ** (max_distance_len + 1);
+    const long = &@as([max_distance_len + 1:0]u8, @splat('a'));
     try testing.expectError(error.InputTooLong, editDistance(long, "a", 4));
     try testing.expectError(error.InputTooLong, editDistance("a", long, 4));
 }

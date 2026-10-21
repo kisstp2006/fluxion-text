@@ -130,41 +130,41 @@ pub fn endsWithIgnoreCase(self: View, suffix: []const u8) bool {
 }
 
 pub fn contains(self: View, needle: []const u8) bool {
-    return mem.indexOf(u8, self.bytes, needle) != null;
+    return mem.find(u8, self.bytes, needle) != null;
 }
 
 pub fn containsScalar(self: View, byte: u8) bool {
-    return mem.indexOfScalar(u8, self.bytes, byte) != null;
+    return mem.findScalar(u8, self.bytes, byte) != null;
 }
 
 pub fn indexOf(self: View, needle: []const u8) ?usize {
-    return mem.indexOf(u8, self.bytes, needle);
+    return mem.find(u8, self.bytes, needle);
 }
 
 pub fn indexOfPos(self: View, start: usize, needle: []const u8) ?usize {
-    return mem.indexOfPos(u8, self.bytes, start, needle);
+    return mem.findPos(u8, self.bytes, start, needle);
 }
 
 pub fn lastIndexOf(self: View, needle: []const u8) ?usize {
-    return mem.lastIndexOf(u8, self.bytes, needle);
+    return mem.findLast(u8, self.bytes, needle);
 }
 
 pub fn indexOfScalar(self: View, byte: u8) ?usize {
-    return mem.indexOfScalar(u8, self.bytes, byte);
+    return mem.findScalar(u8, self.bytes, byte);
 }
 
 pub fn lastIndexOfScalar(self: View, byte: u8) ?usize {
-    return mem.lastIndexOfScalar(u8, self.bytes, byte);
+    return mem.findScalarLast(u8, self.bytes, byte);
 }
 
 /// Offset of the first byte that appears in `set`.
 pub fn indexOfAny(self: View, set: []const u8) ?usize {
-    return mem.indexOfAny(u8, self.bytes, set);
+    return mem.findAny(u8, self.bytes, set);
 }
 
 /// Offset of the first byte that does *not* appear in `set`.
 pub fn indexOfNone(self: View, set: []const u8) ?usize {
-    return mem.indexOfNone(u8, self.bytes, set);
+    return mem.findNone(u8, self.bytes, set);
 }
 
 /// Number of non-overlapping occurrences of `needle`.
@@ -330,7 +330,7 @@ pub const LineIterator = struct {
     pub fn next(self: *LineIterator) ?View {
         if (self.index >= self.bytes.len) return null;
         const start = self.index;
-        const nl = mem.indexOfScalarPos(u8, self.bytes, start, '\n');
+        const nl = mem.findScalarPos(u8, self.bytes, start, '\n');
         const end = nl orelse self.bytes.len;
         self.index = if (nl) |i| i + 1 else self.bytes.len;
         var line = self.bytes[start..end];
@@ -389,7 +389,7 @@ pub fn toOwned(self: View, allocator: std.mem.Allocator) ![]u8 {
 
 /// Like `toOwned`, but NUL-terminated for C interop.
 pub fn toOwnedZ(self: View, allocator: std.mem.Allocator) ![:0]u8 {
-    return allocator.dupeZ(u8, self.bytes);
+    return allocator.dupeSentinel(u8, self.bytes, 0);
 }
 
 /// Print with `{f}`.

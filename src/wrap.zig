@@ -272,7 +272,7 @@ test "a long word after a short one starts its own line" {
 
 test "breaking a long word respects codepoint boundaries" {
     // Six 2-byte characters; a byte-based break would split one in half.
-    const text = "\u{00E9}" ** 6;
+    const text = (comptime rep275_18: { const rep275_18_one = "\u{00E9}"; const rep275_18_array = if (@typeInfo(@TypeOf(rep275_18_one)) == .pointer) rep275_18_one.* else rep275_18_one; var rep275_18_out: [rep275_18_array.len * 6:0]u8 = undefined; for (0..6) |rep275_18_i| @memcpy(rep275_18_out[rep275_18_i * rep275_18_array.len ..][0..rep275_18_array.len], &rep275_18_array); rep275_18_out[rep275_18_out.len] = 0; const rep275_18_final = rep275_18_out; break :rep275_18 &rep275_18_final; });
     var it = iterator(text, .{ .width = 2, .break_long_words = true });
     while (it.next()) |line| {
         try testing.expect(line.isValidUtf8());

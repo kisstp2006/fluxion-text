@@ -379,7 +379,7 @@ test "default mode lets star cross separators" {
 test "a pathological pattern still terminates" {
     // The classic exponential-backtracking case for a recursive matcher.
     const pattern = "*a*a*a*a*a*a*a*a*b";
-    const text = "a" ** 64;
+    const text = &@as([64:0]u8, @splat('a'));
     try testing.expect(!match(pattern, text));
 }
 

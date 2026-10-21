@@ -36,17 +36,17 @@ pub const Id = enum(u32) {
     _,
 
     pub fn toInt(self: Id) u32 {
-        return @intFromEnum(self);
+        return @backingInt(self);
     }
 
     pub fn fromInt(value: u32) Id {
-        return @enumFromInt(value);
+        return @fromBackingInt(value);
     }
 
     /// Print with `{f}`. Shows the numeric handle; use `Interner.resolve` when
     /// you want the text.
     pub fn format(self: Id, w: *std.Io.Writer) std.Io.Writer.Error!void {
-        try w.print("#{d}", .{@intFromEnum(self)});
+        try w.print("#{d}", .{@backingInt(self)});
     }
 };
 
@@ -86,8 +86,8 @@ pub fn intern(self: *Interner, str: []const u8) Allocator.Error!Id {
     gop.key_ptr.* = owned;
 
     try self.entries.append(self.allocator, owned);
-    gop.value_ptr.* = @enumFromInt(next);
-    return @enumFromInt(next);
+    gop.value_ptr.* = @fromBackingInt(next);
+    return @fromBackingInt(next);
 }
 
 pub fn internView(self: *Interner, v: View) Allocator.Error!Id {
@@ -119,14 +119,14 @@ pub fn contains(self: *const Interner, str: []const u8) bool {
 
 /// The text behind `id`. Asserts the id came from this interner.
 pub fn resolve(self: *const Interner, id: Id) []const u8 {
-    const i = @intFromEnum(id);
+    const i = @backingInt(id);
     std.debug.assert(i < self.entries.items.len);
     return self.entries.items[i];
 }
 
 /// Like `resolve`, but null for an id this interner never issued.
 pub fn tryResolve(self: *const Interner, id: Id) ?[]const u8 {
-    const i = @intFromEnum(id);
+    const i = @backingInt(id);
     if (i >= self.entries.items.len) return null;
     return self.entries.items[i];
 }
@@ -148,7 +148,7 @@ pub const Iterator = struct {
     pub fn next(self: *Iterator) ?Item {
         if (self.index >= self.entries.len) return null;
         defer self.index += 1;
-        return .{ .id = @enumFromInt(self.index), .text = self.entries[self.index] };
+        return .{ .id = @fromBackingInt(self.index), .text = self.entries[self.index] };
     }
 };
 
@@ -277,7 +277,7 @@ test "interning survives allocation failure" {
     var interned: usize = 0;
     for (0..64) |i| {
         var buf: [16]u8 = undefined;
-        const text = std.fmt.bufPrint(&buf, "sym{d}", .{i}) catch unreachable;
+        const text = std.mem.print(&buf, "sym{d}", .{i}) catch unreachable;
         _ = it.intern(text) catch break;
         interned += 1;
     }

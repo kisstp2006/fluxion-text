@@ -148,7 +148,7 @@ pub fn eat(self: *Parser, byte: u8) bool {
 /// Consume the next byte if it appears in `set`, returning which one it was.
 pub fn eatAny(self: *Parser, set: []const u8) ?u8 {
     const c = self.peek() orelse return null;
-    if (std.mem.indexOfScalar(u8, set, c) == null) return null;
+    if (std.mem.findScalar(u8, set, c) == null) return null;
     self.index += 1;
     return c;
 }
@@ -208,7 +208,7 @@ pub fn takeWhile(self: *Parser, comptime pred: fn (u8) bool) View {
 pub fn takeWhileAny(self: *Parser, set: []const u8) View {
     const start = self.index;
     while (self.index < self.input.len and
-        std.mem.indexOfScalar(u8, set, self.input[self.index]) != null) self.index += 1;
+        std.mem.findScalar(u8, set, self.input[self.index]) != null) self.index += 1;
     return .init(self.input[start..self.index]);
 }
 
@@ -217,7 +217,7 @@ pub fn takeWhileAny(self: *Parser, set: []const u8) View {
 pub fn takeUntilAny(self: *Parser, set: []const u8) View {
     const start = self.index;
     while (self.index < self.input.len and
-        std.mem.indexOfScalar(u8, set, self.input[self.index]) == null) self.index += 1;
+        std.mem.findScalar(u8, set, self.input[self.index]) == null) self.index += 1;
     return .init(self.input[start..self.index]);
 }
 
@@ -225,7 +225,7 @@ pub fn takeUntilAny(self: *Parser, set: []const u8) View {
 /// does not occur, consumes the rest of the input.
 pub fn takeUntilScalar(self: *Parser, byte: u8) View {
     const start = self.index;
-    const found = std.mem.indexOfScalarPos(u8, self.input, self.index, byte);
+    const found = std.mem.findScalarPos(u8, self.input, self.index, byte);
     self.index = found orelse self.input.len;
     return .init(self.input[start..self.index]);
 }
@@ -234,7 +234,7 @@ pub fn takeUntilScalar(self: *Parser, byte: u8) View {
 /// start of it. Null when `needle` does not occur, in which case the cursor
 /// does not move.
 pub fn takeUntilSlice(self: *Parser, needle: []const u8) ?View {
-    const found = std.mem.indexOfPos(u8, self.input, self.index, needle) orelse return null;
+    const found = std.mem.findPos(u8, self.input, self.index, needle) orelse return null;
     const start = self.index;
     self.index = found;
     return .init(self.input[start..found]);
@@ -391,8 +391,8 @@ pub fn location(self: *const Parser) Location {
 /// printing a caret under the offending column.
 pub fn currentLine(self: *const Parser) View {
     const i = @min(self.index, self.input.len);
-    const start = if (std.mem.lastIndexOfScalar(u8, self.input[0..i], '\n')) |nl| nl + 1 else 0;
-    const end = std.mem.indexOfScalarPos(u8, self.input, i, '\n') orelse self.input.len;
+    const start = if (std.mem.findScalarLast(u8, self.input[0..i], '\n')) |nl| nl + 1 else 0;
+    const end = std.mem.findScalarPos(u8, self.input, i, '\n') orelse self.input.len;
     return View.init(self.input[start..end]).chomp();
 }
 

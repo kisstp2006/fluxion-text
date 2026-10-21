@@ -1,6 +1,6 @@
 # Fluxion Text
 
-A UTF-8 string toolkit for Zig 0.16. Eleven pieces that fit together:
+A UTF-8 string toolkit for Zig 0.17. Eleven pieces that fit together:
 
 | Module | What it is |
 | --- | --- |
@@ -302,7 +302,7 @@ zig build docs        # generate API docs into zig-out/docs
 
 ## Requirements
 
-Zig 0.16.0.
+Zig 0.17.0.
 
 ## License
 

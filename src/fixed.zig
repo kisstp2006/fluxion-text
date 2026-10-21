@@ -141,7 +141,7 @@ pub fn Fixed(comptime capacity_bytes: usize) type {
         /// Append formatted output. Nothing is written if the result would not
         /// fit, so a failed call leaves the string unchanged.
         pub fn print(self: *Self, comptime fmt: []const u8, args: anytype) Error!void {
-            const written = std.fmt.bufPrint(self.buf[self.len..], fmt, args) catch
+            const written = std.mem.print(self.buf[self.len..], fmt, args) catch
                 return error.Overflow;
             self.len += @intCast(written.len);
             self.zeroTail();

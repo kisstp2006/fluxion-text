@@ -62,7 +62,7 @@ pub fn dirname(p: []const u8) ?View {
 pub fn extension(p: []const u8) View {
     const base = basename(p).bytes;
     if (base.len == 0) return .init(base[0..0]);
-    const dot = std.mem.lastIndexOfScalar(u8, base, '.') orelse return .init(base[base.len..]);
+    const dot = std.mem.findScalarLast(u8, base, '.') orelse return .init(base[base.len..]);
     if (dot == 0) return .init(base[base.len..]);
     return .init(base[dot..]);
 }

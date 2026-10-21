@@ -33,7 +33,7 @@ pub const Base = enum(u8) {
     hexadecimal = 16,
 
     pub fn radix(self: Base) u8 {
-        return @intFromEnum(self);
+        return @backingInt(self);
     }
 
     /// The two-character literal prefix for this base, if it has one.
