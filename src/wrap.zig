@@ -12,6 +12,8 @@
 //! costs no allocation at all.
 
 const std = @import("std");
+const native = @import("native.zig");
+const fxc = native.c;
 const testing = std.testing;
 
 const View = @import("View.zig");
@@ -22,8 +24,7 @@ pub const Measure = *const fn (codepoint: u21) u16;
 
 /// Every codepoint counts as one, so `width` means "characters per line".
 pub fn each(codepoint: u21) u16 {
-    _ = codepoint;
-    return 1;
+    return fxc.fxt_measure_each(null, codepoint);
 }
 
 /// Terminal-style widths: zero for combining marks, two for the East Asian
@@ -32,27 +33,26 @@ pub fn each(codepoint: u21) u16 {
 /// This covers the ranges that matter in practice rather than the whole of
 /// Unicode's East Asian Width table; if you need exactness, supply your own.
 pub fn monospace(codepoint: u21) u16 {
-    if (codepoint == 0) return 0;
-    // Combining marks and zero-width formatting characters.
-    if ((codepoint >= 0x0300 and codepoint <= 0x036F) or
-        (codepoint >= 0x200B and codepoint <= 0x200F) or
-        (codepoint >= 0xFE00 and codepoint <= 0xFE0F) or
-        (codepoint >= 0x20D0 and codepoint <= 0x20FF)) return 0;
-    // Wide and fullwidth.
-    if ((codepoint >= 0x1100 and codepoint <= 0x115F) or // Hangul Jamo
-        (codepoint >= 0x2E80 and codepoint <= 0x303E) or // CJK radicals, punctuation
-        (codepoint >= 0x3041 and codepoint <= 0x33FF) or // Kana, CJK compatibility
-        (codepoint >= 0x3400 and codepoint <= 0x4DBF) or // CJK extension A
-        (codepoint >= 0x4E00 and codepoint <= 0x9FFF) or // CJK unified
-        (codepoint >= 0xA000 and codepoint <= 0xA4CF) or // Yi
-        (codepoint >= 0xAC00 and codepoint <= 0xD7A3) or // Hangul syllables
-        (codepoint >= 0xF900 and codepoint <= 0xFAFF) or // CJK compatibility ideographs
-        (codepoint >= 0xFE30 and codepoint <= 0xFE6F) or // CJK compatibility forms
-        (codepoint >= 0xFF00 and codepoint <= 0xFF60) or // Fullwidth forms
-        (codepoint >= 0xFFE0 and codepoint <= 0xFFE6) or
-        (codepoint >= 0x1F300 and codepoint <= 0x1F9FF) or // Emoji
-        (codepoint >= 0x20000 and codepoint <= 0x3FFFD)) return 2;
-    return 1;
+    return fxc.fxt_measure_monospace(null, codepoint);
+}
+
+/// A `Measure` as the C core takes one: `each` and `monospace` are its own
+/// functions; any other goes through `trampoline`, the Zig function's
+/// address carried as the context.
+const Measurer = struct {
+    function: fxc.fxt_measure_fn,
+    context: ?*anyopaque,
+};
+
+fn measurer(measure: Measure) Measurer {
+    if (measure == &each) return .{ .function = &fxc.fxt_measure_each, .context = null };
+    if (measure == &monospace) return .{ .function = &fxc.fxt_measure_monospace, .context = null };
+    return .{ .function = &trampoline, .context = @ptrFromInt(@intFromPtr(measure)) };
+}
+
+fn trampoline(context: ?*anyopaque, codepoint: u32) callconv(.c) u16 {
+    const measure: Measure = @ptrFromInt(@intFromPtr(context.?));
+    return measure(@intCast(codepoint));
 }
 
 pub const Options = struct {
@@ -66,14 +66,8 @@ pub const Options = struct {
 
 /// Total width of `text`, by the same measure used for wrapping.
 pub fn measureText(text: []const u8, measure: Measure) usize {
-    var total: usize = 0;
-    var it: utf8.Iterator = .init(text);
-    while (it.nextLossy()) |d| total += measure(d.codepoint);
-    return total;
-}
-
-fn isBreakable(codepoint: u21) bool {
-    return codepoint == ' ' or codepoint == '\t';
+    const m = measurer(measure);
+    return fxc.fxt_measure_text(text.ptr, text.len, m.function, m.context);
 }
 
 /// Yields one line at a time, as a view into the original text.
@@ -87,78 +81,16 @@ pub const Iterator = struct {
     options: Options,
 
     pub fn next(self: *Iterator) ?View {
-        if (self.index >= self.text.len) return null;
-
-        const start = self.index;
-        var used: usize = 0;
-        // End of the last complete word, i.e. where the line may be cut.
-        var word_end: ?usize = null;
-        var previous_was_space = false;
-        var i = start;
-
-        while (i < self.text.len) {
-            const d = utf8.decodeLossy(self.text[i..]).?;
-
-            if (d.codepoint == '\n') {
-                self.index = i + d.len;
-                return .init(trimTrailing(self.text[start..i]));
-            }
-
-            const is_space = isBreakable(d.codepoint);
-            const w = self.options.measure(d.codepoint);
-
-            // Only a visible character can overflow a line. A space that runs
-            // past the edge is simply trimmed, so "Fluxion Text" still fits a
-            // width of 12 rather than breaking after "Fluxion".
-            if (!is_space and used + w > self.options.width and i > start) {
-                if (word_end) |cut| {
-                    if (cut > start) {
-                        self.index = skipSpaces(self.text, cut);
-                        return .init(self.text[start..cut]);
-                    }
-                }
-                if (self.options.break_long_words) {
-                    self.index = i;
-                    return .init(trimTrailing(self.text[start..i]));
-                }
-                // Let the oversized word run over, and break after it.
-                const end = endOfWord(self.text, i);
-                self.index = skipSpaces(self.text, end);
-                return .init(self.text[start..end]);
-            }
-
-            // The first space after a word marks where that word ended.
-            if (is_space and !previous_was_space) word_end = i;
-            previous_was_space = is_space;
-
-            used += w;
-            i += d.len;
-        }
-
-        self.index = self.text.len;
-        return .init(trimTrailing(self.text[start..]));
+        var line: fxc.fxt_span = undefined;
+        const m = measurer(self.options.measure);
+        if (!fxc.fxt_wrap_next(self.text.ptr, self.text.len, &self.index, self.options.width, m.function, m.context, self.options.break_long_words, &line)) return null;
+        return .init(native.sub(self.text, line));
     }
 
     pub fn reset(self: *Iterator) void {
         self.index = 0;
     }
 };
-
-fn trimTrailing(line: []const u8) []const u8 {
-    return std.mem.trimEnd(u8, line, " \t");
-}
-
-fn skipSpaces(text: []const u8, from: usize) usize {
-    var i = from;
-    while (i < text.len and (text[i] == ' ' or text[i] == '\t')) i += 1;
-    return i;
-}
-
-fn endOfWord(text: []const u8, from: usize) usize {
-    var i = from;
-    while (i < text.len and text[i] != ' ' and text[i] != '\t' and text[i] != '\n') i += 1;
-    return i;
-}
 
 pub fn iterator(text: []const u8, options: Options) Iterator {
     return .{ .text = text, .index = 0, .options = options };

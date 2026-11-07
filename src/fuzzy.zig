@@ -12,6 +12,8 @@
 //! Neither allocates.
 
 const std = @import("std");
+const native = @import("native.zig");
+const fxc = native.c;
 const testing = std.testing;
 
 pub const Options = struct {
@@ -28,26 +30,6 @@ pub const max_distance_len: usize = 255;
 
 // Tuned so that, given several candidates containing the typed letters, the
 // ones a human would pick first come out on top.
-const score_match: i32 = 16;
-const bonus_consecutive: i32 = 15;
-const bonus_word_start: i32 = 30;
-const bonus_first_char: i32 = 20;
-const penalty_gap: i32 = -4;
-const penalty_unmatched_tail: i32 = -1;
-
-fn eqlByte(a: u8, b: u8, options: Options) bool {
-    if (options.case_sensitive) return a == b;
-    return std.ascii.toLower(a) == std.ascii.toLower(b);
-}
-
-fn isWordStart(haystack: []const u8, i: usize) bool {
-    if (i == 0) return true;
-    const prev = haystack[i - 1];
-    const cur = haystack[i];
-    if (prev == '_' or prev == '-' or prev == '.' or prev == '/' or prev == ' ') return true;
-    // camelCase transition.
-    return std.ascii.isLower(prev) and std.ascii.isUpper(cur);
-}
 
 /// Score how well `needle` matches `haystack`, or null when `needle` is not a
 /// subsequence of it. Higher is better; scores are only comparable between
@@ -55,37 +37,8 @@ fn isWordStart(haystack: []const u8, i: usize) bool {
 ///
 /// An empty needle scores 0, so "nothing typed yet" ranks everything equally.
 pub fn score(needle: []const u8, haystack: []const u8, options: Options) ?i32 {
-    if (needle.len == 0) return 0;
-    if (needle.len > haystack.len) return null;
-
-    var total: i32 = 0;
-    var h: usize = 0;
-    var previous_match: ?usize = null;
-
-    for (needle) |want| {
-        // Walk forward to the next occurrence.
-        while (h < haystack.len and !eqlByte(want, haystack[h], options)) h += 1;
-        if (h >= haystack.len) return null;
-
-        total += score_match;
-        if (h == 0) total += bonus_first_char;
-        if (isWordStart(haystack, h)) total += bonus_word_start;
-        if (previous_match) |prev| {
-            if (h == prev + 1) {
-                total += bonus_consecutive;
-            } else {
-                const gap: i32 = @intCast(@min(h - prev - 1, 32));
-                total += penalty_gap * gap;
-            }
-        }
-
-        previous_match = h;
-        h += 1;
-    }
-
-    // Prefer the tighter candidate when two otherwise score alike.
-    const tail: i32 = @intCast(@min(haystack.len - needle.len, 64));
-    total += penalty_unmatched_tail * tail;
+    var total: i32 = undefined;
+    if (!fxc.fxt_fuzzy_score(needle.ptr, needle.len, haystack.ptr, haystack.len, options.case_sensitive, &total)) return null;
     return total;
 }
 
@@ -94,7 +47,8 @@ pub fn matches(needle: []const u8, haystack: []const u8, options: Options) bool 
     return score(needle, haystack, options) != null;
 }
 
-pub const Ranked = struct {
+/// The C core's `fxt_ranked`, field for field.
+pub const Ranked = extern struct {
     index: usize,
     score: i32,
 };
@@ -112,21 +66,9 @@ pub fn rank(
 ) []Ranked {
     if (out.len == 0) return out[0..0];
     var n: usize = 0;
-
     for (candidates, 0..) |candidate, i| {
         const s = score(needle, candidate, options) orelse continue;
-        if (n < out.len) {
-            out[n] = .{ .index = i, .score = s };
-            n += 1;
-        } else if (s > out[n - 1].score) {
-            out[n - 1] = .{ .index = i, .score = s };
-        } else continue;
-
-        // Bubble the new entry into place; `out` stays sorted at all times.
-        var j = n - 1;
-        while (j > 0 and out[j].score > out[j - 1].score) : (j -= 1) {
-            std.mem.swap(Ranked, &out[j], &out[j - 1]);
-        }
+        fxc.fxt_rank_insert(@ptrCast(out.ptr), &n, out.len, i, s);
     }
     return out[0..n];
 }
@@ -142,38 +84,12 @@ pub const DistanceError = error{InputTooLong};
 /// Bailing out at `max` is not just an optimisation: a "did you mean?" prompt
 /// only cares about near misses, and stopping early keeps the cost down.
 pub fn editDistance(a: []const u8, b: []const u8, max: usize) DistanceError!?usize {
-    // Keep the shorter string on the row axis so the buffer stays small.
-    const short = if (a.len <= b.len) a else b;
-    const long = if (a.len <= b.len) b else a;
-    if (long.len > max_distance_len) return error.InputTooLong;
-
-    if (long.len - short.len > max) return null;
-    if (short.len == 0) return if (long.len <= max) long.len else null;
-
-    var row: [max_distance_len + 1]usize = undefined;
-    for (0..short.len + 1) |i| row[i] = i;
-
-    for (long, 1..) |lc, i| {
-        var previous_diagonal = row[0];
-        row[0] = i;
-        var best = row[0];
-
-        for (short, 1..) |sc, j| {
-            const cost: usize = if (lc == sc) 0 else 1;
-            const substitute = previous_diagonal + cost;
-            const insert = row[j] + 1;
-            const delete = row[j - 1] + 1;
-            previous_diagonal = row[j];
-            row[j] = @min(substitute, @min(insert, delete));
-            best = @min(best, row[j]);
-        }
-
-        // Every remaining row can only grow this minimum, so we can stop.
-        if (best > max) return null;
-    }
-
-    const result = row[short.len];
-    return if (result <= max) result else null;
+    var distance: usize = undefined;
+    return switch (fxc.fxt_edit_distance(a.ptr, a.len, b.ptr, b.len, max, &distance)) {
+        fxc.FXT_OK => distance,
+        fxc.FXT_NOT_FOUND => null,
+        else => error.InputTooLong,
+    };
 }
 
 pub const Match = struct {
@@ -188,13 +104,14 @@ pub fn closest(
     candidates: []const []const u8,
     max_edits: usize,
 ) DistanceError!?Match {
-    var best: ?Match = null;
+    var have = false;
+    var best_index: usize = 0;
+    var best_distance: usize = 0;
     for (candidates, 0..) |candidate, i| {
-        const limit = if (best) |b| @min(max_edits, b.distance -| 1) else max_edits;
-        const d = try editDistance(needle, candidate, limit) orelse continue;
-        if (best == null or d < best.?.distance) best = .{ .index = i, .distance = d };
+        if (fxc.fxt_closest_step(needle.ptr, needle.len, candidate.ptr, candidate.len, i, max_edits, &have, &best_index, &best_distance) != fxc.FXT_OK)
+            return error.InputTooLong;
     }
-    return best;
+    return if (have) .{ .index = best_index, .distance = best_distance } else null;
 }
 
 // -------------------------------------------------------------------------

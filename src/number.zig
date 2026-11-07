@@ -13,6 +13,8 @@
 //! standalone string such as a config value.
 
 const std = @import("std");
+const native = @import("native.zig");
+const fxc = native.c;
 const testing = std.testing;
 
 pub const ParseError = error{
@@ -25,6 +27,16 @@ pub const ParseError = error{
     /// A separator was in an illegal position, or a sign was not allowed here.
     InvalidCharacter,
 };
+
+fn parseStatus(status: c_uint) ParseError!void {
+    return switch (status) {
+        fxc.FXT_OK => {},
+        fxc.FXT_NO_DIGITS => error.NoDigits,
+        fxc.FXT_OVERFLOW => error.Overflow,
+        fxc.FXT_TRAILING_BYTES => error.TrailingBytes,
+        else => error.InvalidCharacter,
+    };
+}
 
 pub const Base = enum(u8) {
     binary = 2,
@@ -67,21 +79,8 @@ pub fn Scanned(comptime T: type) type {
 
 /// Numeric value of an ASCII digit in any base up to 36, or null.
 pub fn digitValue(c: u8) ?u8 {
-    return switch (c) {
-        '0'...'9' => c - '0',
-        'a'...'z' => c - 'a' + 10,
-        'A'...'Z' => c - 'A' + 10,
-        else => null,
-    };
-}
-
-fn digitInBase(c: u8, radix: u8) ?u8 {
-    const v = digitValue(c) orelse return null;
-    return if (v < radix) v else null;
-}
-
-fn startsWithIgnoreCase(bytes: []const u8, needle: []const u8) bool {
-    return std.ascii.startsWithIgnoreCase(bytes, needle);
+    const v = fxc.fxt_digit_value(c);
+    return if (v < 0) null else @intCast(v);
 }
 
 // -------------------------------------------------------------------------
@@ -95,69 +94,26 @@ fn startsWithIgnoreCase(bytes: []const u8, needle: []const u8) bool {
 /// scanner usable on inputs like `0xZ` where `0` really is the number.
 pub fn scanInt(comptime T: type, bytes: []const u8, options: IntOptions) ParseError!Scanned(T) {
     const info = @typeInfo(T).int;
-
-    var i: usize = 0;
-    var negative = false;
-    if (i < bytes.len and (bytes[i] == '+' or bytes[i] == '-')) {
-        if (!options.allow_sign) return error.InvalidCharacter;
-        negative = bytes[i] == '-';
-        i += 1;
+    if (info.bits > fxc.FXT_WIDE_BITS) @compileError("fluxion-text: scanInt reads integers of up to 128 bits, and " ++ @typeName(T) ++ " is wider");
+    const c_options: fxc.fxt_int_options = .{
+        .base = if (options.base) |b| b.radix() else 0,
+        .allow_sign = options.allow_sign,
+        .allow_underscores = options.allow_underscores,
+    };
+    const signed = info.signedness == .signed;
+    var len: usize = undefined;
+    // Up to 64 bits in 64-bit arithmetic; only a wider type pays for 128.
+    if (info.bits <= 64) {
+        var raw: u64 = undefined;
+        try parseStatus(fxc.fxt_scan_int(bytes.ptr, bytes.len, info.bits, signed, c_options, &raw, &len));
+        const value: T = if (signed) @intCast(@as(i64, @bitCast(raw))) else @intCast(raw);
+        return .{ .value = value, .len = len };
     }
-    if (negative and info.signedness == .unsigned) return error.InvalidCharacter;
-
-    var base: Base = options.base orelse .decimal;
-    // A leading zero may introduce a base prefix.
-    var fallback: ?usize = null;
-    if (i + 1 < bytes.len and bytes[i] == '0') {
-        const marker = std.ascii.toLower(bytes[i + 1]);
-        const detected: ?Base = switch (marker) {
-            'b' => .binary,
-            'o' => .octal,
-            'x' => .hexadecimal,
-            else => null,
-        };
-        if (detected) |d| {
-            if (options.base == null or options.base.? == d) {
-                base = d;
-                // If no digit follows, we rewind to here and report a plain 0.
-                fallback = i + 1;
-                i += 2;
-            }
-        }
-    }
-
-    const radix = base.radix();
-    var acc: T = 0;
-    var digits: usize = 0;
-    var last_was_digit = false;
-
-    while (i < bytes.len) : (i += 1) {
-        const c = bytes[i];
-        if (c == '_') {
-            if (!options.allow_underscores or !last_was_digit) break;
-            last_was_digit = false;
-            continue;
-        }
-        const d = digitInBase(c, radix) orelse break;
-        const dt = std.math.cast(T, d) orelse return error.Overflow;
-        const radix_t = std.math.cast(T, radix) orelse return error.Overflow;
-        acc = std.math.mul(T, acc, radix_t) catch return error.Overflow;
-        acc = if (negative)
-            std.math.sub(T, acc, dt) catch return error.Overflow
-        else
-            std.math.add(T, acc, dt) catch return error.Overflow;
-        digits += 1;
-        last_was_digit = true;
-    }
-
-    if (digits == 0) {
-        if (fallback) |end| return .{ .value = 0, .len = end };
-        return error.NoDigits;
-    }
-    // Do not let a number end on a separator: "1_" consumes only "1".
-    if (!last_was_digit) i -= 1;
-
-    return .{ .value = acc, .len = i };
+    var raw: fxc.fxt_uwide = undefined;
+    try parseStatus(fxc.fxt_scan_int_wide(bytes.ptr, bytes.len, info.bits, signed, c_options, &raw, &len));
+    const Wide = @Int(if (signed) .signed else .unsigned, fxc.FXT_WIDE_BITS);
+    const value: T = @intCast(@as(Wide, @bitCast(raw)));
+    return .{ .value = value, .len = len };
 }
 
 /// Parse `bytes` in full as an integer.
@@ -170,24 +126,6 @@ pub fn parseInt(comptime T: type, bytes: []const u8, options: IntOptions) ParseE
 // -------------------------------------------------------------------------
 // Floats
 // -------------------------------------------------------------------------
-
-/// End index of a run of digits (and, if permitted, `_` between them), plus
-/// how many real digits it contained.
-fn digitRun(bytes: []const u8, start: usize, allow_underscores: bool) struct { end: usize, digits: usize } {
-    var i = start;
-    var digits: usize = 0;
-    var last_was_digit = false;
-    while (i < bytes.len) : (i += 1) {
-        if (std.ascii.isDigit(bytes[i])) {
-            digits += 1;
-            last_was_digit = true;
-        } else if (bytes[i] == '_' and allow_underscores and last_was_digit) {
-            last_was_digit = false;
-        } else break;
-    }
-    if (!last_was_digit and digits > 0) i -= 1;
-    return .{ .end = i, .digits = digits };
-}
 
 pub const FloatOptions = struct {
     allow_sign: bool = true,
@@ -202,54 +140,16 @@ pub const FloatOptions = struct {
 /// special forms `inf`, `infinity` and `nan`. Hexadecimal float literals are
 /// not scanned.
 pub fn scanFloat(comptime T: type, bytes: []const u8, options: FloatOptions) ParseError!Scanned(T) {
-    var i: usize = 0;
-    if (i < bytes.len and (bytes[i] == '+' or bytes[i] == '-')) {
-        if (!options.allow_sign) return error.InvalidCharacter;
-        i += 1;
-    }
-
-    if (options.allow_special) {
-        const rest = bytes[i..];
-        const special: ?usize = if (startsWithIgnoreCase(rest, "infinity"))
-            "infinity".len
-        else if (startsWithIgnoreCase(rest, "inf"))
-            "inf".len
-        else if (startsWithIgnoreCase(rest, "nan"))
-            "nan".len
-        else
-            null;
-        if (special) |n| {
-            const end = i + n;
-            const value = std.fmt.parseFloat(T, bytes[0..end]) catch return error.InvalidCharacter;
-            return .{ .value = value, .len = end };
-        }
-    }
-
-    const whole = digitRun(bytes, i, options.allow_underscores);
-    i = whole.end;
-    var digits = whole.digits;
-
-    if (i < bytes.len and bytes[i] == '.') {
-        const frac = digitRun(bytes, i + 1, options.allow_underscores);
-        if (frac.digits > 0 or digits > 0) {
-            i = frac.end;
-            digits += frac.digits;
-        }
-    }
-    if (digits == 0) return error.NoDigits;
-
-    // Only consume the exponent if it is well formed; "1e" is the number 1.
-    if (i < bytes.len and (bytes[i] == 'e' or bytes[i] == 'E')) {
-        var j = i + 1;
-        if (j < bytes.len and (bytes[j] == '+' or bytes[j] == '-')) j += 1;
-        const exp = digitRun(bytes, j, options.allow_underscores);
-        if (exp.digits > 0) i = exp.end;
-    }
-
-    const value = std.fmt.parseFloat(T, bytes[0..i]) catch |err| return switch (err) {
-        error.InvalidCharacter => error.InvalidCharacter,
-    };
-    return .{ .value = value, .len = i };
+    var len: usize = undefined;
+    try parseStatus(fxc.fxt_scan_float_text(bytes.ptr, bytes.len, .{
+        .allow_sign = options.allow_sign,
+        .allow_underscores = options.allow_underscores,
+        .allow_special = options.allow_special,
+    }, &len));
+    // Digits to the nearest float is std.fmt.parseFloat's: correctly rounded,
+    // which a C library's strtod is not everywhere.
+    const value = std.fmt.parseFloat(T, bytes[0..len]) catch return error.InvalidCharacter;
+    return .{ .value = value, .len = len };
 }
 
 /// Parse `bytes` in full as a float.
@@ -265,9 +165,10 @@ pub fn parseFloat(comptime T: type, bytes: []const u8, options: FloatOptions) Pa
 
 /// Read `true` or `false` (case-insensitive) from the front of `bytes`.
 pub fn scanBool(bytes: []const u8) ?Scanned(bool) {
-    if (startsWithIgnoreCase(bytes, "true")) return .{ .value = true, .len = 4 };
-    if (startsWithIgnoreCase(bytes, "false")) return .{ .value = false, .len = 5 };
-    return null;
+    var value: bool = undefined;
+    var len: usize = undefined;
+    if (!fxc.fxt_scan_bool(bytes.ptr, bytes.len, &value, &len)) return null;
+    return .{ .value = value, .len = len };
 }
 
 pub fn parseBool(bytes: []const u8) ?bool {

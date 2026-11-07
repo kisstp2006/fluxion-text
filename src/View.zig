@@ -12,6 +12,8 @@
 //! or `truncateBytes` when you need to respect UTF-8 boundaries.
 
 const std = @import("std");
+const native = @import("native.zig");
+const fxc = native.c;
 const mem = std.mem;
 const ascii = std.ascii;
 const testing = std.testing;
@@ -83,30 +85,30 @@ pub fn sliceTo(self: View, end: usize) View {
 // -------------------------------------------------------------------------
 
 pub fn eql(self: View, other: View) bool {
-    return mem.eql(u8, self.bytes, other.bytes);
+    return fxc.fxt_eql(self.bytes.ptr, self.bytes.len, other.bytes.ptr, other.bytes.len);
 }
 
 /// Byte-for-byte equality against a raw slice, so callers can skip `init`.
 pub fn eqlBytes(self: View, other: []const u8) bool {
-    return mem.eql(u8, self.bytes, other);
+    return fxc.fxt_eql(self.bytes.ptr, self.bytes.len, other.ptr, other.len);
 }
 
 /// ASCII-only case folding. Does not handle non-ASCII case pairs.
 pub fn eqlIgnoreCase(self: View, other: View) bool {
-    return ascii.eqlIgnoreCase(self.bytes, other.bytes);
+    return fxc.fxt_eql_ignore_case(self.bytes.ptr, self.bytes.len, other.bytes.ptr, other.bytes.len);
 }
 
 pub fn order(self: View, other: View) std.math.Order {
-    return mem.order(u8, self.bytes, other.bytes);
+    return native.order(fxc.fxt_order(self.bytes.ptr, self.bytes.len, other.bytes.ptr, other.bytes.len));
 }
 
 pub fn lessThan(self: View, other: View) bool {
-    return mem.lessThan(u8, self.bytes, other.bytes);
+    return fxc.fxt_order(self.bytes.ptr, self.bytes.len, other.bytes.ptr, other.bytes.len) < 0;
 }
 
 /// A stable 64-bit hash of the contents.
 pub fn hash(self: View) u64 {
-    return std.hash.Wyhash.hash(0, self.bytes);
+    return fxc.fxt_wyhash(0, self.bytes.ptr, self.bytes.len);
 }
 
 // -------------------------------------------------------------------------
@@ -114,62 +116,68 @@ pub fn hash(self: View) u64 {
 // -------------------------------------------------------------------------
 
 pub fn startsWith(self: View, prefix: []const u8) bool {
-    return mem.startsWith(u8, self.bytes, prefix);
+    return fxc.fxt_starts_with(self.bytes.ptr, self.bytes.len, prefix.ptr, prefix.len);
 }
 
 pub fn endsWith(self: View, suffix: []const u8) bool {
-    return mem.endsWith(u8, self.bytes, suffix);
+    return fxc.fxt_ends_with(self.bytes.ptr, self.bytes.len, suffix.ptr, suffix.len);
 }
 
 pub fn startsWithIgnoreCase(self: View, prefix: []const u8) bool {
-    return ascii.startsWithIgnoreCase(self.bytes, prefix);
+    return fxc.fxt_starts_with_ignore_case(self.bytes.ptr, self.bytes.len, prefix.ptr, prefix.len);
 }
 
 pub fn endsWithIgnoreCase(self: View, suffix: []const u8) bool {
-    return ascii.endsWithIgnoreCase(self.bytes, suffix);
+    return fxc.fxt_ends_with_ignore_case(self.bytes.ptr, self.bytes.len, suffix.ptr, suffix.len);
 }
 
 pub fn contains(self: View, needle: []const u8) bool {
-    return mem.find(u8, self.bytes, needle) != null;
+    return self.indexOf(needle) != null;
 }
 
 pub fn containsScalar(self: View, byte: u8) bool {
-    return mem.findScalar(u8, self.bytes, byte) != null;
+    return self.indexOfScalar(byte) != null;
 }
 
 pub fn indexOf(self: View, needle: []const u8) ?usize {
-    return mem.find(u8, self.bytes, needle);
+    return self.indexOfPos(0, needle);
 }
 
 pub fn indexOfPos(self: View, start: usize, needle: []const u8) ?usize {
-    return mem.findPos(u8, self.bytes, start, needle);
+    var pos: usize = undefined;
+    return native.found(fxc.fxt_find_pos(self.bytes.ptr, self.bytes.len, start, needle.ptr, needle.len, &pos), pos);
 }
 
 pub fn lastIndexOf(self: View, needle: []const u8) ?usize {
-    return mem.findLast(u8, self.bytes, needle);
+    var pos: usize = undefined;
+    return native.found(fxc.fxt_find_last(self.bytes.ptr, self.bytes.len, needle.ptr, needle.len, &pos), pos);
 }
 
 pub fn indexOfScalar(self: View, byte: u8) ?usize {
-    return mem.findScalar(u8, self.bytes, byte);
+    var pos: usize = undefined;
+    return native.found(fxc.fxt_find_scalar_pos(self.bytes.ptr, self.bytes.len, 0, byte, &pos), pos);
 }
 
 pub fn lastIndexOfScalar(self: View, byte: u8) ?usize {
-    return mem.findScalarLast(u8, self.bytes, byte);
+    var pos: usize = undefined;
+    return native.found(fxc.fxt_find_scalar_last(self.bytes.ptr, self.bytes.len, byte, &pos), pos);
 }
 
 /// Offset of the first byte that appears in `set`.
 pub fn indexOfAny(self: View, set: []const u8) ?usize {
-    return mem.findAny(u8, self.bytes, set);
+    var pos: usize = undefined;
+    return native.found(fxc.fxt_find_any_pos(self.bytes.ptr, self.bytes.len, 0, set.ptr, set.len, &pos), pos);
 }
 
 /// Offset of the first byte that does *not* appear in `set`.
 pub fn indexOfNone(self: View, set: []const u8) ?usize {
-    return mem.findNone(u8, self.bytes, set);
+    var pos: usize = undefined;
+    return native.found(fxc.fxt_find_none(self.bytes.ptr, self.bytes.len, set.ptr, set.len, &pos), pos);
 }
 
 /// Number of non-overlapping occurrences of `needle`.
 pub fn count(self: View, needle: []const u8) usize {
-    return mem.count(u8, self.bytes, needle);
+    return fxc.fxt_count(self.bytes.ptr, self.bytes.len, needle.ptr, needle.len);
 }
 
 // -------------------------------------------------------------------------
@@ -177,35 +185,32 @@ pub fn count(self: View, needle: []const u8) usize {
 // -------------------------------------------------------------------------
 
 pub fn trim(self: View) View {
-    return .{ .bytes = mem.trim(u8, self.bytes, whitespace) };
+    return .{ .bytes = native.sub(self.bytes, fxc.fxt_trim_whitespace(self.bytes.ptr, self.bytes.len, true, true)) };
 }
 
 pub fn trimStart(self: View) View {
-    return .{ .bytes = mem.trimStart(u8, self.bytes, whitespace) };
+    return .{ .bytes = native.sub(self.bytes, fxc.fxt_trim_whitespace(self.bytes.ptr, self.bytes.len, true, false)) };
 }
 
 pub fn trimEnd(self: View) View {
-    return .{ .bytes = mem.trimEnd(u8, self.bytes, whitespace) };
+    return .{ .bytes = native.sub(self.bytes, fxc.fxt_trim_whitespace(self.bytes.ptr, self.bytes.len, false, true)) };
 }
 
 pub fn trimChars(self: View, set: []const u8) View {
-    return .{ .bytes = mem.trim(u8, self.bytes, set) };
+    return .{ .bytes = native.sub(self.bytes, fxc.fxt_trim(self.bytes.ptr, self.bytes.len, set.ptr, set.len)) };
 }
 
 pub fn trimStartChars(self: View, set: []const u8) View {
-    return .{ .bytes = mem.trimStart(u8, self.bytes, set) };
+    return .{ .bytes = native.sub(self.bytes, fxc.fxt_trim_start(self.bytes.ptr, self.bytes.len, set.ptr, set.len)) };
 }
 
 pub fn trimEndChars(self: View, set: []const u8) View {
-    return .{ .bytes = mem.trimEnd(u8, self.bytes, set) };
+    return .{ .bytes = native.sub(self.bytes, fxc.fxt_trim_end(self.bytes.ptr, self.bytes.len, set.ptr, set.len)) };
 }
 
 /// Drop one trailing line terminator, if present. Handles both "\n" and "\r\n".
 pub fn chomp(self: View) View {
-    var b = self.bytes;
-    if (mem.endsWith(u8, b, "\n")) b = b[0 .. b.len - 1];
-    if (mem.endsWith(u8, b, "\r")) b = b[0 .. b.len - 1];
-    return .{ .bytes = b };
+    return .{ .bytes = self.bytes[0..fxc.fxt_chomp(self.bytes.ptr, self.bytes.len)] };
 }
 
 /// The remainder after `prefix`, or null if it is not there.
@@ -224,51 +229,99 @@ pub fn stripSuffix(self: View, suffix: []const u8) ?View {
 // Splitting
 // -------------------------------------------------------------------------
 
-/// Wraps a `std.mem` iterator so the yielded pieces are `View`s.
+fn delimiterKind(comptime delimiter_type: mem.DelimiterType) c_uint {
+    return switch (delimiter_type) {
+        .sequence => fxc.FXT_DELIM_SEQUENCE,
+        .any => fxc.FXT_DELIM_ANY,
+        .scalar => fxc.FXT_DELIM_SCALAR,
+    };
+}
+
+/// The pieces between delimiters, empty ones included, as `std.mem`'s split
+/// gives them; the C core does the finding. A scalar delimiter is kept in
+/// the iterator itself, so the iterator can be copied.
 pub fn SplitIterator(comptime delimiter_type: mem.DelimiterType) type {
     return struct {
-        inner: mem.SplitIterator(u8, delimiter_type),
+        bytes: []const u8,
+        delimiter: []const u8 = "",
+        scalar: [1]u8 = .{0},
+        index: usize = 0,
+        ended: bool = false,
 
         const Self = @This();
+        const kind = delimiterKind(delimiter_type);
+
+        fn delim(self: *const Self) []const u8 {
+            return if (delimiter_type == .scalar) &self.scalar else self.delimiter;
+        }
 
         pub fn next(self: *Self) ?View {
-            return if (self.inner.next()) |piece| .{ .bytes = piece } else null;
+            var piece: fxc.fxt_span = undefined;
+            const d = self.delim();
+            if (!fxc.fxt_split_next(kind, self.bytes.ptr, self.bytes.len, d.ptr, d.len, &self.index, &self.ended, &piece)) return null;
+            return .{ .bytes = native.sub(self.bytes, piece) };
         }
 
         pub fn peek(self: *Self) ?View {
-            return if (self.inner.peek()) |piece| .{ .bytes = piece } else null;
+            var piece: fxc.fxt_span = undefined;
+            const d = self.delim();
+            if (!fxc.fxt_split_peek(kind, self.bytes.ptr, self.bytes.len, d.ptr, d.len, self.index, self.ended, &piece)) return null;
+            return .{ .bytes = native.sub(self.bytes, piece) };
         }
 
         pub fn rest(self: Self) View {
-            return .{ .bytes = self.inner.rest() };
+            return .{ .bytes = if (self.ended) self.bytes[self.bytes.len..] else self.bytes[self.index..] };
         }
 
         pub fn reset(self: *Self) void {
-            self.inner.reset();
+            self.index = 0;
+            self.ended = false;
         }
     };
 }
 
+/// The pieces between runs of delimiters, none of them empty.
 pub fn TokenIterator(comptime delimiter_type: mem.DelimiterType) type {
     return struct {
-        inner: mem.TokenIterator(u8, delimiter_type),
+        bytes: []const u8,
+        delimiter: []const u8 = "",
+        scalar: [1]u8 = .{0},
+        index: usize = 0,
+        /// Set by `words`: the delimiters are `whitespace`, found without the set.
+        whitespace: bool = false,
 
         const Self = @This();
+        const kind = delimiterKind(delimiter_type);
+
+        fn kindNow(self: *const Self) c_uint {
+            return if (self.whitespace) fxc.FXT_DELIM_WHITESPACE else kind;
+        }
+
+        fn delim(self: *const Self) []const u8 {
+            return if (delimiter_type == .scalar) &self.scalar else self.delimiter;
+        }
 
         pub fn next(self: *Self) ?View {
-            return if (self.inner.next()) |piece| .{ .bytes = piece } else null;
+            var piece: fxc.fxt_span = undefined;
+            const d = self.delim();
+            if (!fxc.fxt_token_next(self.kindNow(), self.bytes.ptr, self.bytes.len, d.ptr, d.len, &self.index, &piece)) return null;
+            return .{ .bytes = native.sub(self.bytes, piece) };
         }
 
         pub fn peek(self: *Self) ?View {
-            return if (self.inner.peek()) |piece| .{ .bytes = piece } else null;
+            var piece: fxc.fxt_span = undefined;
+            const d = self.delim();
+            if (!fxc.fxt_token_peek(self.kindNow(), self.bytes.ptr, self.bytes.len, d.ptr, d.len, &self.index, &piece)) return null;
+            return .{ .bytes = native.sub(self.bytes, piece) };
         }
 
         pub fn rest(self: Self) View {
-            return .{ .bytes = self.inner.rest() };
+            const d = self.delim();
+            return .{ .bytes = self.bytes[fxc.fxt_token_skip(self.kindNow(), self.bytes.ptr, self.bytes.len, d.ptr, d.len, self.index)..] };
         }
 
         pub fn reset(self: *Self) void {
-            self.inner.reset();
+            self.index = 0;
         }
     };
 }
@@ -276,30 +329,30 @@ pub fn TokenIterator(comptime delimiter_type: mem.DelimiterType) type {
 /// Split on every occurrence of the full sequence `delimiter`.
 /// Empty pieces are preserved: `"a,,b".split(",")` yields "a", "", "b".
 pub fn split(self: View, delimiter: []const u8) SplitIterator(.sequence) {
-    return .{ .inner = mem.splitSequence(u8, self.bytes, delimiter) };
+    return .{ .bytes = self.bytes, .delimiter = delimiter };
 }
 
 pub fn splitScalar(self: View, delimiter: u8) SplitIterator(.scalar) {
-    return .{ .inner = mem.splitScalar(u8, self.bytes, delimiter) };
+    return .{ .bytes = self.bytes, .scalar = .{delimiter} };
 }
 
 /// Split on any single byte drawn from `delimiters`.
 pub fn splitAny(self: View, delimiters: []const u8) SplitIterator(.any) {
-    return .{ .inner = mem.splitAny(u8, self.bytes, delimiters) };
+    return .{ .bytes = self.bytes, .delimiter = delimiters };
 }
 
 /// Like `splitAny`, but empty pieces are skipped.
 pub fn tokenizeAny(self: View, delimiters: []const u8) TokenIterator(.any) {
-    return .{ .inner = mem.tokenizeAny(u8, self.bytes, delimiters) };
+    return .{ .bytes = self.bytes, .delimiter = delimiters };
 }
 
 pub fn tokenizeScalar(self: View, delimiter: u8) TokenIterator(.scalar) {
-    return .{ .inner = mem.tokenizeScalar(u8, self.bytes, delimiter) };
+    return .{ .bytes = self.bytes, .scalar = .{delimiter} };
 }
 
 /// Split into whitespace-separated words, skipping runs of whitespace.
 pub fn words(self: View) TokenIterator(.any) {
-    return self.tokenizeAny(whitespace);
+    return .{ .bytes = self.bytes, .delimiter = whitespace, .whitespace = true };
 }
 
 /// Split at the first `delimiter`. Null when the delimiter is absent, which
@@ -328,14 +381,9 @@ pub const LineIterator = struct {
     index: usize = 0,
 
     pub fn next(self: *LineIterator) ?View {
-        if (self.index >= self.bytes.len) return null;
-        const start = self.index;
-        const nl = mem.findScalarPos(u8, self.bytes, start, '\n');
-        const end = nl orelse self.bytes.len;
-        self.index = if (nl) |i| i + 1 else self.bytes.len;
-        var line = self.bytes[start..end];
-        if (mem.endsWith(u8, line, "\r")) line = line[0 .. line.len - 1];
-        return .{ .bytes = line };
+        var line: fxc.fxt_span = undefined;
+        if (!fxc.fxt_line_next(self.bytes.ptr, self.bytes.len, &self.index, &line)) return null;
+        return .{ .bytes = native.sub(self.bytes, line) };
     }
 
     pub fn reset(self: *LineIterator) void {

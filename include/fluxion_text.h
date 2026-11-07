@@ -1,0 +1,1693 @@
+/* SPDX-License-Identifier: CC0-1.0 */
+
+/*
+ * Fluxion Text - a UTF-8 string toolkit, in C.
+ *
+ *   utf8      encode, decode, validate and boundary math
+ *   bytes     comparing, searching, trimming, splitting, lines
+ *   hash      Wyhash, the same bits as Zig's std.hash.Wyhash
+ *   parser    cursor steps for hand-written parsers and lexers
+ *   number    integer and bool scanning that reports what it consumed, and
+ *             where a float's text ends
+ *   path      virtual asset paths: basename, stem, extension, join, normalize
+ *   pattern   glob matching, plain and path-aware
+ *   fuzzy     command-palette scoring and edit distance
+ *   wrap      word wrapping measured by the caller's own font metrics
+ *
+ * Text is bytes and a length. Nothing here allocates, and nothing calls the
+ * C library: every function is defined in this header, static inline, so a
+ * call costs what the loop in it costs. fluxion_text.c compiles every
+ * function once more as an exported symbol, for a caller that cannot inline
+ * a header (a DLL for .NET).
+ *
+ * A piece of the input comes back as an fxt_span: where it starts in the
+ * input and how long it is, never a pointer of its own.
+ */
+
+#ifndef FLUXION_TEXT_H
+#define FLUXION_TEXT_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define FXT_ABI_VERSION 1u
+
+#if defined(FXT_EXPORT)
+#  if defined(_WIN32)
+#    define FXT_DEF __declspec(dllexport)
+#  else
+#    define FXT_DEF __attribute__((visibility("default")))
+#  endif
+#else
+#  define FXT_DEF static inline
+#endif
+
+typedef enum fxt_status {
+    FXT_OK = 0,
+    FXT_INVALID_START_BYTE = 1,
+    FXT_TRUNCATED = 2,
+    FXT_INVALID_CONTINUATION = 3,
+    FXT_OVERLONG_ENCODING = 4,
+    FXT_SURROGATE_HALF = 5,
+    FXT_CODEPOINT_TOO_LARGE = 6,
+    FXT_BUFFER_TOO_SMALL = 7,
+    FXT_NO_DIGITS = 8,
+    FXT_TRAILING_BYTES = 9,
+    FXT_OVERFLOW = 10,
+    FXT_INVALID_CHARACTER = 11,
+    FXT_NO_SPACE = 12,
+    FXT_ESCAPES_ROOT = 13,
+    FXT_UNEXPECTED_END = 14,
+    FXT_INPUT_TOO_LONG = 15,
+    FXT_NOT_FOUND = 16
+} fxt_status;
+
+/* A piece of an input: input[start .. start + len]. */
+typedef struct fxt_span { size_t start, len; } fxt_span;
+
+#define FXT_REPLACEMENT 0xFFFDu
+#define FXT_MAX_CODEPOINT 0x10FFFFu
+#define FXT_MAX_DISTANCE_LEN 255u
+
+FXT_DEF uint32_t fxt_abi_version(void) { return FXT_ABI_VERSION; }
+
+FXT_DEF fxt_span fxt_span_make(size_t start, size_t len) { fxt_span s = { start, len }; return s; }
+
+/* ------------------------------------------------------------------------
+ * ASCII
+ * --------------------------------------------------------------------- */
+
+/* Each byte's classes, one load to know any of them, as std.ascii does:
+ * 1 whitespace, 2 digit, 4 lower, 8 upper, 16 underscore. */
+#define FXT_CLASS_SPACE 1u
+#define FXT_CLASS_DIGIT 2u
+#define FXT_CLASS_LOWER 4u
+#define FXT_CLASS_UPPER 8u
+#define FXT_CLASS_UNDERSCORE 16u
+#define FXT_CLASS_ALPHA (FXT_CLASS_LOWER | FXT_CLASS_UPPER)
+#define FXT_CLASS_ALNUM (FXT_CLASS_ALPHA | FXT_CLASS_DIGIT)
+#define FXT_CLASS_IDENT (FXT_CLASS_ALNUM | FXT_CLASS_UNDERSCORE)
+static const uint8_t fxt_ascii_class[256] = {
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 0, 0, 0, 0, 0, 0,
+    0, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 0, 0, 0, 0, 16,
+    0, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+    4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+};
+FXT_DEF bool fxt_has_class(uint8_t c, unsigned classes) { return (fxt_ascii_class[c] & classes) != 0; }
+FXT_DEF bool fxt_is_lower(uint8_t c) { return fxt_has_class(c, FXT_CLASS_LOWER); }
+FXT_DEF bool fxt_is_upper(uint8_t c) { return fxt_has_class(c, FXT_CLASS_UPPER); }
+FXT_DEF bool fxt_is_digit(uint8_t c) { return fxt_has_class(c, FXT_CLASS_DIGIT); }
+FXT_DEF bool fxt_is_alpha(uint8_t c) { return fxt_has_class(c, FXT_CLASS_ALPHA); }
+FXT_DEF bool fxt_is_alnum(uint8_t c) { return fxt_has_class(c, FXT_CLASS_ALNUM); }
+FXT_DEF uint8_t fxt_to_lower(uint8_t c) { return fxt_is_upper(c) ? (uint8_t)(c | 0x20) : c; }
+FXT_DEF uint8_t fxt_to_upper(uint8_t c) { return fxt_is_lower(c) ? (uint8_t)(c & 0x5F) : c; }
+/* Space, tab, CR, LF, vertical tab, form feed. */
+FXT_DEF bool fxt_is_whitespace(uint8_t c) { return fxt_has_class(c, FXT_CLASS_SPACE); }
+
+/* ------------------------------------------------------------------------
+ * Comparing
+ * --------------------------------------------------------------------- */
+
+FXT_DEF bool fxt_eql(const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len) {
+    if (a_len != b_len) return false;
+    for (size_t i = 0; i < a_len; i++) if (a[i] != b[i]) return false;
+    return true;
+}
+FXT_DEF bool fxt_eql_ignore_case(const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len) {
+    if (a_len != b_len) return false;
+    for (size_t i = 0; i < a_len; i++) if (fxt_to_lower(a[i]) != fxt_to_lower(b[i])) return false;
+    return true;
+}
+/* Byte by byte, then by length: -1, 0 or 1. */
+FXT_DEF int fxt_order(const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len) {
+    size_t n = a_len < b_len ? a_len : b_len;
+    for (size_t i = 0; i < n; i++) {
+        if (a[i] != b[i]) return a[i] < b[i] ? -1 : 1;
+    }
+    return a_len == b_len ? 0 : (a_len < b_len ? -1 : 1);
+}
+FXT_DEF bool fxt_starts_with(const uint8_t *s, size_t len, const uint8_t *prefix, size_t prefix_len) {
+    return prefix_len <= len && fxt_eql(s, prefix_len, prefix, prefix_len);
+}
+FXT_DEF bool fxt_ends_with(const uint8_t *s, size_t len, const uint8_t *suffix, size_t suffix_len) {
+    return suffix_len <= len && fxt_eql(s + (len - suffix_len), suffix_len, suffix, suffix_len);
+}
+FXT_DEF bool fxt_starts_with_ignore_case(const uint8_t *s, size_t len, const uint8_t *prefix, size_t prefix_len) {
+    return prefix_len <= len && fxt_eql_ignore_case(s, prefix_len, prefix, prefix_len);
+}
+FXT_DEF bool fxt_ends_with_ignore_case(const uint8_t *s, size_t len, const uint8_t *suffix, size_t suffix_len) {
+    return suffix_len <= len && fxt_eql_ignore_case(s + (len - suffix_len), suffix_len, suffix, suffix_len);
+}
+
+/* ------------------------------------------------------------------------
+ * Searching: each finds the first (or last) place, as std.mem does
+ * --------------------------------------------------------------------- */
+
+/* Eight bytes as one little-endian word: the compiler makes it one load. */
+FXT_DEF uint64_t fxt_load64(const uint8_t *p) {
+    return (uint64_t)p[0] | (uint64_t)p[1] << 8 | (uint64_t)p[2] << 16 | (uint64_t)p[3] << 24 |
+        (uint64_t)p[4] << 32 | (uint64_t)p[5] << 40 | (uint64_t)p[6] << 48 | (uint64_t)p[7] << 56;
+}
+FXT_DEF uint64_t fxt_load32(const uint8_t *p) {
+    return (uint64_t)p[0] | (uint64_t)p[1] << 8 | (uint64_t)p[2] << 16 | (uint64_t)p[3] << 24;
+}
+#define FXT_ONES 0x0101010101010101u
+#define FXT_HIGHS 0x8080808080808080u
+/* The lowest set bit of a nonzero word. */
+FXT_DEF unsigned fxt_ctz64(uint64_t x) {
+#if defined(__GNUC__) || defined(__clang__) || defined(__Aro__)
+    uint32_t lo = (uint32_t)x;
+    return lo ? (unsigned)__builtin_ctz(lo) : 32u + (unsigned)__builtin_ctz((uint32_t)(x >> 32));
+#else
+    unsigned k = 0;
+    while (!((x >> k) & 1)) k++;
+    return k;
+#endif
+}
+/* Whether any of the word's eight bytes is c: the zero-byte test on w ^ c...c,
+ * which is exact about whether there is one (not about where). */
+FXT_DEF bool fxt_word_has_byte(uint64_t w, uint8_t c) {
+    uint64_t x = w ^ (FXT_ONES * c);
+    return ((x - FXT_ONES) & ~x & FXT_HIGHS) != 0;
+}
+
+/* Sixteen bytes at once where the compiler has vector types (GCC, Clang,
+ * and Zig's translation of this header, which makes them @Vector): one
+ * compare for all sixteen, as the SIMD of std.mem does it. Elsewhere the
+ * word trick above, eight at a time. */
+#if defined(__GNUC__) || defined(__clang__) || defined(__Aro__)
+#  define FXT_VECTORS 1
+typedef uint8_t fxt_v16 __attribute__((vector_size(16)));
+typedef uint64_t fxt_v2x64 __attribute__((vector_size(16)));
+FXT_DEF fxt_v16 fxt_load16(const uint8_t *p) {
+    fxt_v16 v = { p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11], p[12], p[13], p[14], p[15] };
+    return v;
+}
+/* Whether any of the sixteen bytes at p is c. */
+FXT_DEF bool fxt_block_has_byte(const uint8_t *p, uint8_t c) {
+    fxt_v16 k = { c, c, c, c, c, c, c, c, c, c, c, c, c, c, c, c };
+    fxt_v16 m = (fxt_v16)(fxt_load16(p) == k);
+    fxt_v2x64 w = (fxt_v2x64)m;
+    return (w[0] | w[1]) != 0;
+}
+/* Whether any of the sixteen bytes at p has its high bit set. */
+FXT_DEF bool fxt_block_has_high(const uint8_t *p) {
+    fxt_v16 k = { 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80 };
+    fxt_v16 m = fxt_load16(p) & k;
+    fxt_v2x64 w = (fxt_v2x64)m;
+    return (w[0] | w[1]) != 0;
+}
+#define FXT_SPLAT16(x) { x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x }
+/* The first lane of a mask that is not zero, 16 when none is. A lane is
+ * "set" if it is nonzero at all: C's compares make 0xFF of it, Zig's
+ * translation of them 1, and this holds for both. */
+FXT_DEF unsigned fxt_mask_first(fxt_v16 m) {
+    fxt_v2x64 w = (fxt_v2x64)m;
+    if (w[0]) return fxt_ctz64(w[0]) >> 3;
+    if (w[1]) return 8 + (fxt_ctz64(w[1]) >> 3);
+    return 16;
+}
+/* Whitespace lanes: space, or tab to carriage return. Ranges are two
+ * compares, not a subtraction: Zig's translation of a vector subtraction
+ * does not wrap. */
+FXT_DEF fxt_v16 fxt_mask_whitespace(fxt_v16 v) {
+    fxt_v16 space = FXT_SPLAT16(' '), tab = FXT_SPLAT16(9), cr = FXT_SPLAT16(13);
+    fxt_v16 a = (fxt_v16)(v == space);
+    fxt_v16 lo = (fxt_v16)(v >= tab);
+    fxt_v16 hi = (fxt_v16)(v <= cr);
+    return a | (lo & hi);
+}
+/* Identifier lanes: a letter, a digit or an underscore. */
+FXT_DEF fxt_v16 fxt_mask_ident(fxt_v16 v) {
+    fxt_v16 case_bit = FXT_SPLAT16(0x20), a = FXT_SPLAT16('a'), z = FXT_SPLAT16('z');
+    fxt_v16 d0 = FXT_SPLAT16('0'), d9 = FXT_SPLAT16('9'), under = FXT_SPLAT16('_');
+    fxt_v16 lower = v | case_bit;
+    fxt_v16 al = (fxt_v16)(lower >= a);
+    fxt_v16 ah = (fxt_v16)(lower <= z);
+    fxt_v16 dl = (fxt_v16)(v >= d0);
+    fxt_v16 dh = (fxt_v16)(v <= d9);
+    fxt_v16 us = (fxt_v16)(v == under);
+    return (al & ah) | (dl & dh) | us;
+}
+FXT_DEF fxt_v16 fxt_mask_not(fxt_v16 m) {
+    fxt_v16 none = FXT_SPLAT16(0);
+    fxt_v16 r = (fxt_v16)(m == none);
+    return r;
+}
+#endif
+
+#if !defined(FXT_VECTORS)
+FXT_DEF bool fxt_block_has_byte(const uint8_t *p, uint8_t c) {
+    return fxt_word_has_byte(fxt_load64(p), c) || fxt_word_has_byte(fxt_load64(p + 8), c);
+}
+FXT_DEF bool fxt_block_has_high(const uint8_t *p) { return ((fxt_load64(p) | fxt_load64(p + 8)) & FXT_HIGHS) != 0; }
+#endif
+
+/* The first index from i whose byte is not whitespace: past the first eight one
+ * block at a time, in a function of its own so the loop is not copied into
+ * every caller of the short case. */
+FXT_DEF size_t fxt_scan_whitespace_long(const uint8_t *s, size_t len, size_t i) {
+#if defined(FXT_VECTORS)
+    for (; i + 16 <= len; i += 16) {
+        unsigned k = fxt_mask_first(fxt_mask_not(fxt_mask_whitespace(fxt_load16(s + i))));
+        if (k < 16) return i + k;
+    }
+#endif
+    while (i < len && fxt_is_whitespace(s[i])) i++;
+    return i;
+}
+/* How many of the eight bytes at p, from the first, are spaces: the
+ * lowest nonzero byte of the word XOR spaces, with no branch per byte. */
+FXT_DEF unsigned fxt_leading_spaces8(const uint8_t *p) {
+    uint64_t x = fxt_load64(p) ^ (FXT_ONES * ' ');
+    return x ? fxt_ctz64(x) >> 3 : 8u;
+}
+FXT_DEF size_t fxt_scan_whitespace(const uint8_t *s, size_t len, size_t i) {
+    /* Most often there is none at all. */
+    if (i >= len || !fxt_is_whitespace(s[i])) return i;
+    /* Indentation and the gaps between words are spaces: those in a step. */
+    if (i + 8 <= len) {
+        unsigned k = fxt_leading_spaces8(s + i);
+        if (k < 8 && !fxt_is_whitespace(s[i + k])) return i + k;
+        i += k;
+    }
+    /* Most runs are short: a few bytes one by one before a block is worth it. */
+    size_t quick = len - i < 8 ? len : i + 8;
+    while (i < quick && fxt_is_whitespace(s[i])) i++;
+    if (i < quick || i == len) return i;
+    return fxt_scan_whitespace_long(s, len, i);
+}
+/* The first index from i whose byte is whitespace: past the first eight one
+ * block at a time, in a function of its own so the loop is not copied into
+ * every caller of the short case. */
+FXT_DEF size_t fxt_scan_to_whitespace_long(const uint8_t *s, size_t len, size_t i) {
+#if defined(FXT_VECTORS)
+    for (; i + 16 <= len; i += 16) {
+        unsigned k = fxt_mask_first(fxt_mask_whitespace(fxt_load16(s + i)));
+        if (k < 16) return i + k;
+    }
+#endif
+    while (i < len && !fxt_is_whitespace(s[i])) i++;
+    return i;
+}
+/* Where in the eight bytes at p the first space or byte below 14 is (the
+ * whitespace candidates: tab to carriage return, and the controls below,
+ * which the caller checks), 8 when there is none. The lowest bit of either
+ * mask is exact, so the lowest of both is. */
+FXT_DEF unsigned fxt_first_space_or_control8(const uint8_t *p) {
+    uint64_t w = fxt_load64(p), x = w ^ (FXT_ONES * ' ');
+    uint64_t t = (((x - FXT_ONES) & ~x) | ((w - FXT_ONES * 14) & ~w)) & FXT_HIGHS;
+    return t ? fxt_ctz64(t) >> 3 : 8u;
+}
+FXT_DEF size_t fxt_scan_to_whitespace(const uint8_t *s, size_t len, size_t i) {
+    /* A word up to eight bytes long in one step. */
+    if (i + 8 <= len) {
+        unsigned k = fxt_first_space_or_control8(s + i);
+        if (k < 8 && fxt_is_whitespace(s[i + k])) return i + k;
+        if (k == 8) i += 8;
+    }
+    /* Most runs are short: a few bytes one by one before a block is worth it. */
+    size_t quick = len - i < 8 ? len : i + 8;
+    while (i < quick && !fxt_is_whitespace(s[i])) i++;
+    if (i < quick || i == len) return i;
+    return fxt_scan_to_whitespace_long(s, len, i);
+}
+/* The first index from i whose byte is not a letter, a digit or '_': past the first eight one
+ * block at a time, in a function of its own so the loop is not copied into
+ * every caller of the short case. */
+FXT_DEF size_t fxt_scan_ident_long(const uint8_t *s, size_t len, size_t i) {
+#if defined(FXT_VECTORS)
+    for (; i + 16 <= len; i += 16) {
+        unsigned k = fxt_mask_first(fxt_mask_not(fxt_mask_ident(fxt_load16(s + i))));
+        if (k < 16) return i + k;
+    }
+#endif
+    while (i < len && fxt_has_class(s[i], FXT_CLASS_IDENT)) i++;
+    return i;
+}
+FXT_DEF size_t fxt_scan_ident(const uint8_t *s, size_t len, size_t i) {
+    /* Most runs are short: a few bytes one by one before a block is worth it. */
+    size_t quick = len - i < 8 ? len : i + 8;
+    while (i < quick && fxt_has_class(s[i], FXT_CLASS_IDENT)) i++;
+    if (i < quick || i == len) return i;
+    return fxt_scan_ident_long(s, len, i);
+}
+
+/* A set of bytes as 256 bits: one test per byte, however big the set. */
+typedef struct fxt_byte_set { uint64_t bits[4]; } fxt_byte_set;
+FXT_DEF fxt_byte_set fxt_byte_set_make(const uint8_t *set, size_t set_len) {
+    fxt_byte_set b = { { 0, 0, 0, 0 } };
+    for (size_t i = 0; i < set_len; i++) b.bits[set[i] >> 6] |= (uint64_t)1 << (set[i] & 63);
+    return b;
+}
+FXT_DEF bool fxt_byte_set_has(const fxt_byte_set *b, uint8_t c) { return (b->bits[c >> 6] >> (c & 63)) & 1; }
+
+FXT_DEF bool fxt_contains_byte(const uint8_t *set, size_t set_len, uint8_t c) {
+    for (size_t i = 0; i < set_len; i++) if (set[i] == c) return true;
+    return false;
+}
+/* Where in the word the first byte equal to c is, given there is one: the
+ * lowest bit of the zero-byte mask is exact, whatever the bits above it. */
+FXT_DEF size_t fxt_word_first_byte(uint64_t w, uint8_t c) {
+    uint64_t x = w ^ (FXT_ONES * c);
+    uint64_t t = (x - FXT_ONES) & ~x & FXT_HIGHS;
+#if defined(__GNUC__) || defined(__clang__) || defined(__Aro__)
+    uint32_t lo = (uint32_t)t;
+    return lo ? (size_t)(__builtin_ctz(lo) >> 3) : (size_t)(4 + (__builtin_ctz((uint32_t)(t >> 32)) >> 3));
+#else
+    size_t k = 0;
+    while (!((t >> (8 * k + 7)) & 1)) k++;
+    return k;
+#endif
+}
+/* Sixteen bytes at a time, its place in the block from the block's mask; a
+ * word at a time where there are no vectors. */
+FXT_DEF bool fxt_find_scalar_pos(const uint8_t *h, size_t h_len, size_t start, uint8_t c, size_t *at) {
+    size_t i = start;
+#if defined(FXT_VECTORS)
+    fxt_v16 k = FXT_SPLAT16(c);
+    for (; i + 16 <= h_len; i += 16) {
+        fxt_v16 m = (fxt_v16)(fxt_load16(h + i) == k);
+        unsigned first = fxt_mask_first(m);
+        if (first < 16) {
+            *at = i + first;
+            return true;
+        }
+    }
+#endif
+    for (; i + 8 <= h_len; i += 8) {
+        uint64_t w = fxt_load64(h + i);
+        if (fxt_word_has_byte(w, c)) {
+            *at = i + fxt_word_first_byte(w, c);
+            return true;
+        }
+    }
+    for (; i < h_len; i++) {
+        if (h[i] == c) {
+            *at = i;
+            return true;
+        }
+    }
+    return false;
+}
+FXT_DEF bool fxt_find_scalar_last(const uint8_t *h, size_t h_len, uint8_t c, size_t *at) {
+    size_t i = h_len;
+    while (i >= 8 && !fxt_word_has_byte(fxt_load64(h + i - 8), c)) i -= 8;
+    for (; i > 0; i--) {
+        if (h[i - 1] == c) {
+            *at = i - 1;
+            return true;
+        }
+    }
+    return false;
+}
+/* An empty needle is found at start. */
+FXT_DEF bool fxt_find_pos(const uint8_t *h, size_t h_len, size_t start, const uint8_t *n, size_t n_len, size_t *at) {
+    if (n_len > h_len) return false;
+    if (n_len == 0) {
+        *at = start;
+        return true;
+    }
+    if (n_len == 1) return fxt_find_scalar_pos(h, h_len, start, n[0], at);
+    for (size_t i = start; i <= h_len - n_len; i++) {
+        if (h[i] == n[0] && fxt_eql(h + i, n_len, n, n_len)) {
+            *at = i;
+            return true;
+        }
+    }
+    return false;
+}
+/* An empty needle is found at the end. */
+FXT_DEF bool fxt_find_last(const uint8_t *h, size_t h_len, const uint8_t *n, size_t n_len, size_t *at) {
+    if (n_len > h_len) return false;
+    if (n_len == 0) {
+        *at = h_len;
+        return true;
+    }
+    for (size_t i = h_len - n_len + 1; i > 0; i--) {
+        if (fxt_eql(h + i - 1, n_len, n, n_len)) {
+            *at = i - 1;
+            return true;
+        }
+    }
+    return false;
+}
+FXT_DEF bool fxt_find_any_pos(const uint8_t *h, size_t h_len, size_t start, const uint8_t *set, size_t set_len, size_t *at) {
+    if (set_len == 1) return fxt_find_scalar_pos(h, h_len, start, set[0], at);
+    fxt_byte_set b = fxt_byte_set_make(set, set_len);
+    for (size_t i = start; i < h_len; i++) {
+        if (fxt_byte_set_has(&b, h[i])) {
+            *at = i;
+            return true;
+        }
+    }
+    return false;
+}
+FXT_DEF bool fxt_find_none(const uint8_t *h, size_t h_len, const uint8_t *set, size_t set_len, size_t *at) {
+    fxt_byte_set b = fxt_byte_set_make(set, set_len);
+    for (size_t i = 0; i < h_len; i++) {
+        if (!fxt_byte_set_has(&b, h[i])) {
+            *at = i;
+            return true;
+        }
+    }
+    return false;
+}
+/* Occurrences that do not overlap; zero for an empty needle. */
+FXT_DEF size_t fxt_count(const uint8_t *h, size_t h_len, const uint8_t *n, size_t n_len) {
+    if (n_len == 0) return 0;
+    size_t found = 0, i = 0, at;
+    while (fxt_find_pos(h, h_len, i, n, n_len, &at)) {
+        i = at + n_len;
+        found++;
+    }
+    return found;
+}
+
+/* ------------------------------------------------------------------------
+ * Trimming: what is left, as a span of the input
+ * --------------------------------------------------------------------- */
+
+FXT_DEF fxt_span fxt_trim(const uint8_t *s, size_t len, const uint8_t *set, size_t set_len) {
+    size_t begin = 0, end = len;
+    while (begin < end && fxt_contains_byte(set, set_len, s[begin])) begin++;
+    while (end > begin && fxt_contains_byte(set, set_len, s[end - 1])) end--;
+    return fxt_span_make(begin, end - begin);
+}
+FXT_DEF fxt_span fxt_trim_start(const uint8_t *s, size_t len, const uint8_t *set, size_t set_len) {
+    size_t begin = 0;
+    while (begin < len && fxt_contains_byte(set, set_len, s[begin])) begin++;
+    return fxt_span_make(begin, len - begin);
+}
+FXT_DEF fxt_span fxt_trim_end(const uint8_t *s, size_t len, const uint8_t *set, size_t set_len) {
+    size_t end = len;
+    while (end > 0 && fxt_contains_byte(set, set_len, s[end - 1])) end--;
+    return fxt_span_make(0, end);
+}
+/* fxt_trim with the whitespace set, two compares a byte. */
+FXT_DEF fxt_span fxt_trim_whitespace(const uint8_t *s, size_t len, bool start, bool end_too) {
+    size_t begin = start ? fxt_scan_whitespace(s, len, 0) : 0, end = len;
+    if (end_too) while (end > begin && fxt_is_whitespace(s[end - 1])) end--;
+    return fxt_span_make(begin, end - begin);
+}
+/* Without one trailing "\n", then without one trailing "\r". */
+FXT_DEF size_t fxt_chomp(const uint8_t *s, size_t len) {
+    if (len > 0 && s[len - 1] == '\n') len--;
+    if (len > 0 && s[len - 1] == '\r') len--;
+    return len;
+}
+
+/* ------------------------------------------------------------------------
+ * Splitting. *index is where the next piece starts; a split that has given
+ * its last piece is *ended. kind: 0 a sequence, 1 any byte of a set, 2 the
+ * one byte delim[0].
+ * --------------------------------------------------------------------- */
+
+/* FXT_DELIM_WHITESPACE is fxt_is_whitespace's six bytes, whatever d is. */
+typedef enum fxt_delimiter { FXT_DELIM_SEQUENCE = 0, FXT_DELIM_ANY = 1, FXT_DELIM_SCALAR = 2, FXT_DELIM_WHITESPACE = 3 } fxt_delimiter;
+
+FXT_DEF bool fxt_delim_find(fxt_delimiter kind, const uint8_t *s, size_t len, size_t start, const uint8_t *d, size_t d_len, size_t *at) {
+    switch (kind) {
+    case FXT_DELIM_ANY: return fxt_find_any_pos(s, len, start, d, d_len, at);
+    case FXT_DELIM_SCALAR: return fxt_find_scalar_pos(s, len, start, d[0], at);
+    case FXT_DELIM_WHITESPACE:
+        *at = fxt_scan_to_whitespace(s, len, start);
+        return *at < len;
+    default: return fxt_find_pos(s, len, start, d, d_len, at);
+    }
+}
+FXT_DEF size_t fxt_delim_len(fxt_delimiter kind, size_t d_len) { return kind == FXT_DELIM_SEQUENCE ? d_len : 1; }
+FXT_DEF bool fxt_delim_at(fxt_delimiter kind, const uint8_t *s, size_t len, size_t i, const uint8_t *d, size_t d_len) {
+    switch (kind) {
+    case FXT_DELIM_ANY: return fxt_contains_byte(d, d_len, s[i]);
+    case FXT_DELIM_SCALAR: return s[i] == d[0];
+    case FXT_DELIM_WHITESPACE: return fxt_is_whitespace(s[i]);
+    default: return fxt_starts_with(s + i, len - i, d, d_len);
+    }
+}
+/* The next piece of a split, without moving on. */
+FXT_DEF bool fxt_split_peek(fxt_delimiter kind, const uint8_t *s, size_t len, const uint8_t *d, size_t d_len,
+                            size_t index, bool ended, fxt_span *out) {
+    if (ended) return false;
+    size_t at;
+    size_t end = fxt_delim_find(kind, s, len, index, d, d_len, &at) ? at : len;
+    *out = fxt_span_make(index, end - index);
+    return true;
+}
+FXT_DEF bool fxt_split_next(fxt_delimiter kind, const uint8_t *s, size_t len, const uint8_t *d, size_t d_len,
+                            size_t *index, bool *ended, fxt_span *out) {
+    if (*ended) return false;
+    size_t start = *index, at;
+    if (fxt_delim_find(kind, s, len, start, d, d_len, &at)) {
+        *index = at + fxt_delim_len(kind, d_len);
+        *out = fxt_span_make(start, at - start);
+    } else {
+        *ended = true;
+        *out = fxt_span_make(start, len - start);
+    }
+    return true;
+}
+/* Tokens: the pieces between runs of delimiters, none of them empty. A peek
+ * steps over the delimiters before the token, as std.mem's does. */
+FXT_DEF size_t fxt_token_skip(fxt_delimiter kind, const uint8_t *s, size_t len, const uint8_t *d, size_t d_len, size_t index) {
+    if (kind == FXT_DELIM_ANY) {
+        fxt_byte_set b = fxt_byte_set_make(d, d_len);
+        while (index < len && fxt_byte_set_has(&b, s[index])) index++;
+    } else if (kind == FXT_DELIM_SCALAR) {
+        while (index < len && s[index] == d[0]) index++;
+    } else if (kind == FXT_DELIM_WHITESPACE) {
+        index = fxt_scan_whitespace(s, len, index);
+    } else if (d_len > 0) {
+        while (index < len && fxt_starts_with(s + index, len - index, d, d_len)) index += d_len;
+    }
+    return index;
+}
+FXT_DEF bool fxt_token_peek(fxt_delimiter kind, const uint8_t *s, size_t len, const uint8_t *d, size_t d_len,
+                            size_t *index, fxt_span *out) {
+    size_t start = *index, end, at;
+    if (kind == FXT_DELIM_ANY) {
+        fxt_byte_set b = fxt_byte_set_make(d, d_len);
+        while (start < len && fxt_byte_set_has(&b, s[start])) start++;
+        *index = start;
+        if (start == len) return false;
+        end = start;
+        while (end < len && !fxt_byte_set_has(&b, s[end])) end++;
+    } else if (kind == FXT_DELIM_WHITESPACE) {
+        start = fxt_scan_whitespace(s, len, start);
+        *index = start;
+        if (start == len) return false;
+        end = fxt_scan_to_whitespace(s, len, start);
+    } else {
+        start = fxt_token_skip(kind, s, len, d, d_len, start);
+        *index = start;
+        if (start == len) return false;
+        end = fxt_delim_find(kind, s, len, start, d, d_len, &at) ? at : len;
+    }
+    *out = fxt_span_make(start, end - start);
+    return true;
+}
+FXT_DEF bool fxt_token_next(fxt_delimiter kind, const uint8_t *s, size_t len, const uint8_t *d, size_t d_len,
+                            size_t *index, fxt_span *out) {
+    if (!fxt_token_peek(kind, s, len, d, d_len, index, out)) return false;
+    *index += out->len;
+    return true;
+}
+/* The next line, without its "\n" or "\r\n". */
+FXT_DEF bool fxt_line_next(const uint8_t *s, size_t len, size_t *index, fxt_span *out) {
+    if (*index >= len) return false;
+    size_t start = *index, nl;
+    bool found = fxt_find_scalar_pos(s, len, start, '\n', &nl);
+    size_t end = found ? nl : len;
+    *index = found ? nl + 1 : len;
+    size_t n = end - start;
+    if (n > 0 && s[end - 1] == '\r') n--;
+    *out = fxt_span_make(start, n);
+    return true;
+}
+
+/* ------------------------------------------------------------------------
+ * UTF-8
+ * --------------------------------------------------------------------- */
+
+FXT_DEF bool fxt_utf8_is_continuation(uint8_t b) { return (b & 0xC0) == 0x80; }
+FXT_DEF bool fxt_utf8_is_start_byte(uint8_t b) { return !fxt_utf8_is_continuation(b) && b != 0xC0 && b != 0xC1 && b < 0xF5; }
+FXT_DEF bool fxt_utf8_is_surrogate(uint32_t cp) { return cp >= 0xD800 && cp <= 0xDFFF; }
+/* The length a sequence starting with this byte has; 0 when it starts none. */
+FXT_DEF unsigned fxt_utf8_sequence_length(uint8_t first) {
+    if (first <= 0x7F) return 1;
+    if (first >= 0xC0 && first <= 0xDF) return 2;
+    if (first >= 0xE0 && first <= 0xEF) return 3;
+    if (first >= 0xF0 && first <= 0xF7) return 4;
+    return 0;
+}
+FXT_DEF fxt_status fxt_utf8_encoded_length(uint32_t cp, unsigned *len) {
+    if (cp > FXT_MAX_CODEPOINT) return FXT_CODEPOINT_TOO_LARGE;
+    if (fxt_utf8_is_surrogate(cp)) return FXT_SURROGATE_HALF;
+    *len = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+    return FXT_OK;
+}
+FXT_DEF fxt_status fxt_utf8_encode(uint32_t cp, uint8_t *out, size_t capacity, unsigned *len) {
+    unsigned n;
+    fxt_status st = fxt_utf8_encoded_length(cp, &n);
+    if (st != FXT_OK) return st;
+    if (capacity < n) return FXT_BUFFER_TOO_SMALL;
+    switch (n) {
+    case 1: out[0] = (uint8_t)cp; break;
+    case 2:
+        out[0] = (uint8_t)(0xC0 | (cp >> 6));
+        out[1] = (uint8_t)(0x80 | (cp & 0x3F));
+        break;
+    case 3:
+        out[0] = (uint8_t)(0xE0 | (cp >> 12));
+        out[1] = (uint8_t)(0x80 | ((cp >> 6) & 0x3F));
+        out[2] = (uint8_t)(0x80 | (cp & 0x3F));
+        break;
+    default:
+        out[0] = (uint8_t)(0xF0 | (cp >> 18));
+        out[1] = (uint8_t)(0x80 | ((cp >> 12) & 0x3F));
+        out[2] = (uint8_t)(0x80 | ((cp >> 6) & 0x3F));
+        out[3] = (uint8_t)(0x80 | (cp & 0x3F));
+        break;
+    }
+    *len = n;
+    return FXT_OK;
+}
+/* One codepoint off the front, checked as std.unicode checks it, in the same
+ * order: so the same error for the same bytes. */
+FXT_DEF fxt_status fxt_utf8_decode(const uint8_t *s, size_t len, uint32_t *cp, unsigned *n_out) {
+    if (len == 0) return FXT_TRUNCATED;
+    unsigned n = fxt_utf8_sequence_length(s[0]);
+    if (n == 0) return FXT_INVALID_START_BYTE;
+    if (len < n) return FXT_TRUNCATED;
+    uint32_t v;
+    switch (n) {
+    case 1: v = s[0]; break;
+    case 2:
+        v = s[0] & 0x1F;
+        if (!fxt_utf8_is_continuation(s[1])) return FXT_INVALID_CONTINUATION;
+        v = (v << 6) | (s[1] & 0x3F);
+        if (v < 0x80) return FXT_OVERLONG_ENCODING;
+        break;
+    case 3:
+        v = s[0] & 0x0F;
+        if (!fxt_utf8_is_continuation(s[1])) return FXT_INVALID_CONTINUATION;
+        v = (v << 6) | (s[1] & 0x3F);
+        if (!fxt_utf8_is_continuation(s[2])) return FXT_INVALID_CONTINUATION;
+        v = (v << 6) | (s[2] & 0x3F);
+        if (v < 0x800) return FXT_OVERLONG_ENCODING;
+        if (fxt_utf8_is_surrogate(v)) return FXT_SURROGATE_HALF;
+        break;
+    default:
+        v = s[0] & 0x07;
+        if (!fxt_utf8_is_continuation(s[1])) return FXT_INVALID_CONTINUATION;
+        v = (v << 6) | (s[1] & 0x3F);
+        if (!fxt_utf8_is_continuation(s[2])) return FXT_INVALID_CONTINUATION;
+        v = (v << 6) | (s[2] & 0x3F);
+        if (!fxt_utf8_is_continuation(s[3])) return FXT_INVALID_CONTINUATION;
+        v = (v << 6) | (s[3] & 0x3F);
+        if (v < 0x10000) return FXT_OVERLONG_ENCODING;
+        if (v > FXT_MAX_CODEPOINT) return FXT_CODEPOINT_TOO_LARGE;
+        break;
+    }
+    *cp = v;
+    *n_out = n;
+    return FXT_OK;
+}
+/* A bad sequence is U+FFFD and one byte; false only for no bytes at all. */
+FXT_DEF bool fxt_utf8_decode_lossy(const uint8_t *s, size_t len, uint32_t *cp, unsigned *n) {
+    if (len == 0) return false;
+    if (fxt_utf8_decode(s, len, cp, n) != FXT_OK) {
+        *cp = FXT_REPLACEMENT;
+        *n = 1;
+    }
+    return true;
+}
+FXT_DEF bool fxt_utf8_validate(const uint8_t *s, size_t len) {
+    size_t i = 0;
+    uint32_t cp;
+    unsigned n;
+    while (i < len) {
+        /* ASCII eight bytes at a time. */
+        if (i + 32 <= len && !fxt_block_has_high(s + i) && !fxt_block_has_high(s + i + 16)) {
+            i += 32;
+            continue;
+        }
+        if (i + 16 <= len && !fxt_block_has_high(s + i)) {
+            i += 16;
+            continue;
+        }
+        if (i + 8 <= len && (fxt_load64(s + i) & FXT_HIGHS) == 0) {
+            i += 8;
+            continue;
+        }
+        if (s[i] < 0x80) {
+            i++;
+            continue;
+        }
+        if (fxt_utf8_decode(s + i, len - i, &cp, &n) != FXT_OK) return false;
+        i += n;
+    }
+    return true;
+}
+FXT_DEF fxt_status fxt_utf8_count(const uint8_t *s, size_t len, size_t *count) {
+    size_t i = 0, k = 0;
+    uint32_t cp;
+    unsigned n;
+    while (i < len) {
+        fxt_status st = fxt_utf8_decode(s + i, len - i, &cp, &n);
+        if (st != FXT_OK) return st;
+        i += n;
+        k++;
+    }
+    *count = k;
+    return FXT_OK;
+}
+FXT_DEF bool fxt_utf8_is_boundary(const uint8_t *s, size_t len, size_t index) {
+    if (index == 0 || index == len) return true;
+    if (index > len) return false;
+    return !fxt_utf8_is_continuation(s[index]);
+}
+FXT_DEF size_t fxt_utf8_floor_boundary(const uint8_t *s, size_t len, size_t index) {
+    size_t i = index < len ? index : len;
+    while (i > 0 && i < len && fxt_utf8_is_continuation(s[i])) i--;
+    return i;
+}
+FXT_DEF size_t fxt_utf8_ceil_boundary(const uint8_t *s, size_t len, size_t index) {
+    size_t i = index < len ? index : len;
+    while (i < len && fxt_utf8_is_continuation(s[i])) i++;
+    return i;
+}
+/* Where codepoint number `which` starts; FXT_NOT_FOUND past the end. */
+FXT_DEF fxt_status fxt_utf8_byte_index_of_codepoint(const uint8_t *s, size_t len, size_t which, size_t *index) {
+    size_t i = 0, k = 0;
+    uint32_t cp;
+    unsigned n;
+    for (;;) {
+        if (k == which) {
+            *index = i;
+            return FXT_OK;
+        }
+        if (i >= len) return FXT_NOT_FOUND;
+        fxt_status st = fxt_utf8_decode(s + i, len - i, &cp, &n);
+        if (st != FXT_OK) return st;
+        i += n;
+        k++;
+    }
+}
+
+/* ------------------------------------------------------------------------
+ * Wyhash: Zig's std.hash.Wyhash.hash, bit for bit
+ * --------------------------------------------------------------------- */
+
+FXT_DEF uint64_t fxt_read_le(const uint8_t *p, unsigned bytes) {
+    uint64_t v = 0;
+    for (unsigned i = 0; i < bytes; i++) v |= (uint64_t)p[i] << (8 * i);
+    return v;
+}
+/* The 128-bit product, low half in *a and high in *b. */
+FXT_DEF void fxt_wy_mum(uint64_t *a, uint64_t *b) {
+#if defined(__SIZEOF_INT128__)
+    unsigned __int128 p = (unsigned __int128)*a * *b;
+    *a = (uint64_t)p;
+    *b = (uint64_t)(p >> 64);
+#else
+    uint64_t x = *a, y = *b;
+    uint64_t xl = x & 0xFFFFFFFFu, xh = x >> 32, yl = y & 0xFFFFFFFFu, yh = y >> 32;
+    uint64_t ll = xl * yl, lh = xl * yh, hl = xh * yl, hh = xh * yh;
+    uint64_t mid = (ll >> 32) + (lh & 0xFFFFFFFFu) + (hl & 0xFFFFFFFFu);
+    *a = (ll & 0xFFFFFFFFu) | (mid << 32);
+    *b = hh + (lh >> 32) + (hl >> 32) + (mid >> 32);
+#endif
+}
+FXT_DEF uint64_t fxt_wy_mix(uint64_t a, uint64_t b) {
+    fxt_wy_mum(&a, &b);
+    return a ^ b;
+}
+FXT_DEF uint64_t fxt_wyhash(uint64_t seed, const uint8_t *s, size_t len) {
+    static const uint64_t secret[4] = { 0xa0761d6478bd642fu, 0xe7037ed1a0b428dbu, 0x8ebc6af09c88c6e3u, 0x589965cc75374cc3u };
+    uint64_t state0 = seed ^ fxt_wy_mix(seed ^ secret[0], secret[1]);
+    uint64_t state1 = state0, state2 = state0, a, b;
+    if (len <= 16) {
+        if (len >= 4) {
+            size_t end = len - 4, quarter = (len >> 3) << 2;
+            a = (fxt_load32(s) << 32) | fxt_load32(s + quarter);
+            b = (fxt_load32(s + end) << 32) | fxt_load32(s + end - quarter);
+        } else if (len > 0) {
+            a = ((uint64_t)s[0] << 16) | ((uint64_t)s[len >> 1] << 8) | s[len - 1];
+            b = 0;
+        } else {
+            a = 0;
+            b = 0;
+        }
+    } else {
+        size_t i = 0;
+        if (len >= 48) {
+            while (i + 48 < len) {
+                state0 = fxt_wy_mix(fxt_load64(s + i) ^ secret[1], fxt_load64(s + i + 8) ^ state0);
+                state1 = fxt_wy_mix(fxt_load64(s + i + 16) ^ secret[2], fxt_load64(s + i + 24) ^ state1);
+                state2 = fxt_wy_mix(fxt_load64(s + i + 32) ^ secret[3], fxt_load64(s + i + 40) ^ state2);
+                i += 48;
+            }
+            state0 ^= state1 ^ state2;
+        }
+        const uint8_t *in = s + i;
+        size_t in_len = len - i, j = 0;
+        while (j + 16 < in_len) {
+            state0 = fxt_wy_mix(fxt_load64(in + j) ^ secret[1], fxt_load64(in + j + 8) ^ state0);
+            j += 16;
+        }
+        a = fxt_load64(s + len - 16);
+        b = fxt_load64(s + len - 8);
+    }
+    a ^= secret[1];
+    b ^= state0;
+    fxt_wy_mum(&a, &b);
+    return fxt_wy_mix(a ^ secret[0] ^ (uint64_t)len, b ^ secret[1]);
+}
+
+/* ------------------------------------------------------------------------
+ * Parser steps: input and *index, as a cursor has them
+ * --------------------------------------------------------------------- */
+
+FXT_DEF size_t fxt_skip_whitespace(const uint8_t *s, size_t len, size_t index) { return fxt_scan_whitespace(s, len, index); }
+FXT_DEF size_t fxt_take_while_any(const uint8_t *s, size_t len, size_t index, const uint8_t *set, size_t set_len) {
+    while (index < len && fxt_contains_byte(set, set_len, s[index])) index++;
+    return index;
+}
+FXT_DEF size_t fxt_take_until_any(const uint8_t *s, size_t len, size_t index, const uint8_t *set, size_t set_len) {
+    while (index < len && !fxt_contains_byte(set, set_len, s[index])) index++;
+    return index;
+}
+/* A letter or an underscore, then letters, digits and underscores. */
+FXT_DEF bool fxt_take_identifier(const uint8_t *s, size_t len, size_t *index) {
+    size_t i = *index;
+    if (i >= len || !fxt_has_class(s[i], FXT_CLASS_ALPHA | FXT_CLASS_UNDERSCORE)) return false;
+    *index = fxt_scan_ident(s, len, i + 1);
+    return true;
+}
+/* Between two `quote`s, a backslash escaping the byte after it: FXT_OK with
+ * the body, FXT_NOT_FOUND when not at a quote, FXT_UNEXPECTED_END when it
+ * never closes (*index is then left alone). */
+FXT_DEF fxt_status fxt_take_quoted(const uint8_t *s, size_t len, size_t *index, uint8_t quote, fxt_span *body) {
+    size_t i = *index;
+    if (i >= len || s[i] != quote) return FXT_NOT_FOUND;
+    i++;
+    size_t start = i;
+    while (i < len) {
+        uint8_t c = s[i];
+        if (c == '\\') {
+            i += i + 1 < len ? 2 : 1;
+            continue;
+        }
+        if (c == quote) {
+            *body = fxt_span_make(start, i - start);
+            *index = i + 1;
+            return FXT_OK;
+        }
+        i++;
+    }
+    return FXT_UNEXPECTED_END;
+}
+/* Line and column of a byte offset, both from one; columns in codepoints. */
+FXT_DEF void fxt_location(const uint8_t *s, size_t len, size_t offset, size_t *line, size_t *column) {
+    size_t upto = offset < len ? offset : len, l = 1, line_start = 0, col = 1, i = 0;
+    for (size_t k = 0; k < upto; k++) {
+        if (s[k] == '\n') {
+            l++;
+            line_start = k + 1;
+        }
+    }
+    i = line_start;
+    uint32_t cp;
+    unsigned n;
+    while (fxt_utf8_decode_lossy(s + i, upto - i, &cp, &n)) {
+        i += n;
+        col++;
+    }
+    *line = l;
+    *column = col;
+}
+/* The line `index` is on, without its line ending. */
+FXT_DEF fxt_span fxt_current_line(const uint8_t *s, size_t len, size_t index) {
+    size_t i = index < len ? index : len, start = 0, end = len, at;
+    if (fxt_find_scalar_last(s, i, '\n', &at)) start = at + 1;
+    if (fxt_find_scalar_pos(s, len, i, '\n', &at)) end = at;
+    return fxt_span_make(start, fxt_chomp(s + start, end - start));
+}
+
+/* ------------------------------------------------------------------------
+ * Numbers
+ * --------------------------------------------------------------------- */
+
+/* 0-9, then a/A as 10 up to z/Z as 35; -1 for anything else. */
+FXT_DEF int fxt_digit_value(uint8_t c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'Z') return c - 'A' + 10;
+    return -1;
+}
+
+/* base: 0 for "decimal unless a 0b, 0o or 0x prefix says otherwise", or 2,
+ * 8, 10 or 16 (a matching prefix is still skipped). */
+typedef struct fxt_int_options {
+    uint32_t base;
+    bool allow_sign, allow_underscores;
+} fxt_int_options;
+
+/* The widest integer the scanner works in: 128 bits where the compiler has
+ * them (every target the engine builds for), 64 elsewhere. */
+#if defined(__SIZEOF_INT128__)
+typedef unsigned __int128 fxt_uwide;
+typedef __int128 fxt_swide;
+#  define FXT_WIDE_BITS 128u
+#else
+typedef uint64_t fxt_uwide;
+typedef int64_t fxt_swide;
+#  define FXT_WIDE_BITS 64u
+#endif
+
+/* acc * r + d (or, negative, acc * r - d), false when it leaves the type's
+ * range. With the compiler's overflow builtins there is no division, which
+ * for 128 bits would be a call per digit. Written once, for 64 bits and for
+ * the wide type. */
+#if defined(__GNUC__) || defined(__clang__)
+#define FXT_INT_STEPS(NAME_U, NAME_S, UT, ST)                                                                    \
+    FXT_DEF bool NAME_U(UT acc, UT r, UT d, UT max, UT *out) {                                                   \
+        UT t;                                                                                                    \
+        if (__builtin_mul_overflow(acc, r, &t) || __builtin_add_overflow(t, d, &t) || t > max) return false;     \
+        *out = t;                                                                                                \
+        return true;                                                                                             \
+    }                                                                                                            \
+    FXT_DEF bool NAME_S(ST acc, ST r, ST d, bool negative, ST min, ST max, ST *out) {                            \
+        ST t;                                                                                                    \
+        if (__builtin_mul_overflow(acc, r, &t)) return false;                                                    \
+        if (negative ? __builtin_sub_overflow(t, d, &t) : __builtin_add_overflow(t, d, &t)) return false;        \
+        if (t < min || t > max) return false;                                                                    \
+        *out = t;                                                                                                \
+        return true;                                                                                             \
+    }
+#else
+#define FXT_INT_STEPS(NAME_U, NAME_S, UT, ST)                                                                    \
+    FXT_DEF bool NAME_U(UT acc, UT r, UT d, UT max, UT *out) {                                                   \
+        if (acc > (max - d) / r) return false;                                                                   \
+        *out = acc * r + d;                                                                                      \
+        return true;                                                                                             \
+    }                                                                                                            \
+    FXT_DEF bool NAME_S(ST acc, ST r, ST d, bool negative, ST min, ST max, ST *out) {                            \
+        if (negative ? acc < (min + d) / r : acc > (max - d) / r) return false;                                  \
+        *out = negative ? acc * r - d : acc * r + d;                                                             \
+        return true;                                                                                             \
+    }
+#endif
+FXT_INT_STEPS(fxt_int_step_u64, fxt_int_step_s64, uint64_t, int64_t)
+FXT_INT_STEPS(fxt_int_step_unsigned, fxt_int_step_signed, fxt_uwide, fxt_swide)
+
+/* An integer of `bits` bits, signed or not, off the front: its value as the
+ * two's-complement bits of UT in *value, and how many bytes it took.
+ * Overflow is reported for any digit that does not fit the type, and for a
+ * radix that does not, as Zig's does. One body, for 64 bits and for wide. */
+#define FXT_SCAN_INT_BODY(UT, ST, WBITS, STEP_U, STEP_S)                                                         \
+    {                                                                                                            \
+        size_t i = 0;                                                                                            \
+        bool negative = false;                                                                                   \
+        if (i < len && (s[i] == '+' || s[i] == '-')) {                                                           \
+            if (!o.allow_sign) return FXT_INVALID_CHARACTER;                                                     \
+            negative = s[i] == '-';                                                                              \
+            i++;                                                                                                 \
+        }                                                                                                        \
+        if (negative && !is_signed) return FXT_INVALID_CHARACTER;                                                \
+        uint32_t base = o.base ? o.base : 10;                                                                    \
+        bool have_fallback = false;                                                                              \
+        size_t fallback = 0;                                                                                     \
+        if (i + 1 < len && s[i] == '0') {                                                                        \
+            uint8_t m = fxt_to_lower(s[i + 1]);                                                                  \
+            uint32_t detected = m == 'b' ? 2 : m == 'o' ? 8 : m == 'x' ? 16 : 0;                                 \
+            if (detected && (o.base == 0 || o.base == detected)) {                                               \
+                base = detected;                                                                                 \
+                have_fallback = true;                                                                            \
+                fallback = i + 1;                                                                                \
+                i += 2;                                                                                          \
+            }                                                                                                    \
+        }                                                                                                        \
+        ST smin = 0, smax = 0;                                                                                   \
+        UT umax = 0;                                                                                             \
+        if (is_signed) {                                                                                         \
+            smax = bits >= (WBITS) ? (ST)(~(UT)0 >> 1) : (ST)((((UT)1) << (bits - 1)) - 1);                      \
+            smin = -smax - 1;                                                                                    \
+        } else {                                                                                                 \
+            umax = bits >= (WBITS) ? ~(UT)0 : ((((UT)1) << bits) - 1);                                           \
+        }                                                                                                        \
+        UT uacc = 0;                                                                                             \
+        ST sacc = 0;                                                                                             \
+        size_t digits = 0;                                                                                       \
+        bool last_was_digit = false;                                                                             \
+        for (; i < len; i++) {                                                                                   \
+            uint8_t c = s[i];                                                                                    \
+            if (c == '_') {                                                                                      \
+                if (!o.allow_underscores || !last_was_digit) break;                                              \
+                last_was_digit = false;                                                                          \
+                continue;                                                                                        \
+            }                                                                                                    \
+            int dv = fxt_digit_value(c);                                                                         \
+            if (dv < 0 || (uint32_t)dv >= base) break;                                                           \
+            if (is_signed) {                                                                                     \
+                ST d = (ST)dv, r = (ST)base;                                                                     \
+                if (d > smax || r > smax) return FXT_OVERFLOW;                                                   \
+                if (!STEP_S(sacc, r, d, negative, smin, smax, &sacc)) return FXT_OVERFLOW;                       \
+            } else {                                                                                             \
+                UT d = (UT)dv, r = (UT)base;                                                                     \
+                if (d > umax || r > umax) return FXT_OVERFLOW;                                                   \
+                if (!STEP_U(uacc, r, d, umax, &uacc)) return FXT_OVERFLOW;                                       \
+            }                                                                                                    \
+            digits++;                                                                                            \
+            last_was_digit = true;                                                                               \
+        }                                                                                                        \
+        if (digits == 0) {                                                                                       \
+            if (have_fallback) {                                                                                 \
+                *value = 0;                                                                                      \
+                *consumed = fallback;                                                                            \
+                return FXT_OK;                                                                                   \
+            }                                                                                                    \
+            return FXT_NO_DIGITS;                                                                                \
+        }                                                                                                        \
+        if (!last_was_digit) i--;                                                                                \
+        *value = is_signed ? (UT)sacc : uacc;                                                                    \
+        *consumed = i;                                                                                           \
+        return FXT_OK;                                                                                           \
+    }
+
+/* Up to 64 bits, in 64-bit arithmetic. */
+FXT_DEF fxt_status fxt_scan_int(const uint8_t *s, size_t len, uint32_t bits, bool is_signed, fxt_int_options o,
+                                uint64_t *value, size_t *consumed)
+    FXT_SCAN_INT_BODY(uint64_t, int64_t, 64u, fxt_int_step_u64, fxt_int_step_s64)
+
+/* Up to FXT_WIDE_BITS bits, in the wide type. */
+FXT_DEF fxt_status fxt_scan_int_wide(const uint8_t *s, size_t len, uint32_t bits, bool is_signed, fxt_int_options o,
+                                     fxt_uwide *value, size_t *consumed)
+    FXT_SCAN_INT_BODY(fxt_uwide, fxt_swide, FXT_WIDE_BITS, fxt_int_step_unsigned, fxt_int_step_signed)
+
+typedef struct fxt_float_options {
+    bool allow_sign, allow_underscores, allow_special;
+} fxt_float_options;
+
+/* A run of digits from start, underscores between them if allowed. */
+FXT_DEF size_t fxt_digit_run(const uint8_t *s, size_t len, size_t start, bool allow_underscores, size_t *digits) {
+    size_t i = start, n = 0;
+    bool last_was_digit = false;
+    for (; i < len; i++) {
+        if (fxt_is_digit(s[i])) {
+            n++;
+            last_was_digit = true;
+        } else if (s[i] == '_' && allow_underscores && last_was_digit) {
+            last_was_digit = false;
+        } else {
+            break;
+        }
+    }
+    if (!last_was_digit && n > 0) i--;
+    *digits = n;
+    return i;
+}
+/* Where a float's text at the front ends, sign, special word, exponent and
+ * all: s[0 .. *consumed] is what a float parser is to read. */
+FXT_DEF fxt_status fxt_scan_float_text(const uint8_t *s, size_t len, fxt_float_options o, size_t *consumed) {
+    size_t i = 0;
+    if (i < len && (s[i] == '+' || s[i] == '-')) {
+        if (!o.allow_sign) return FXT_INVALID_CHARACTER;
+        i++;
+    }
+    if (o.allow_special) {
+        size_t n = 0;
+        if (fxt_starts_with_ignore_case(s + i, len - i, (const uint8_t *)"infinity", 8)) n = 8;
+        else if (fxt_starts_with_ignore_case(s + i, len - i, (const uint8_t *)"inf", 3)) n = 3;
+        else if (fxt_starts_with_ignore_case(s + i, len - i, (const uint8_t *)"nan", 3)) n = 3;
+        if (n) {
+            *consumed = i + n;
+            return FXT_OK;
+        }
+    }
+    size_t digits, frac_digits, exp_digits;
+    i = fxt_digit_run(s, len, i, o.allow_underscores, &digits);
+    if (i < len && s[i] == '.') {
+        size_t end = fxt_digit_run(s, len, i + 1, o.allow_underscores, &frac_digits);
+        if (frac_digits > 0 || digits > 0) {
+            i = end;
+            digits += frac_digits;
+        }
+    }
+    if (digits == 0) return FXT_NO_DIGITS;
+    if (i < len && (s[i] == 'e' || s[i] == 'E')) {
+        size_t j = i + 1;
+        if (j < len && (s[j] == '+' || s[j] == '-')) j++;
+        size_t end = fxt_digit_run(s, len, j, o.allow_underscores, &exp_digits);
+        if (exp_digits > 0) i = end;
+    }
+    *consumed = i;
+    return FXT_OK;
+}
+/* "true" or "false" at the front, either case: 1 or 0, and its length. */
+FXT_DEF bool fxt_scan_bool(const uint8_t *s, size_t len, bool *value, size_t *consumed) {
+    if (fxt_starts_with_ignore_case(s, len, (const uint8_t *)"true", 4)) {
+        *value = true;
+        *consumed = 4;
+        return true;
+    }
+    if (fxt_starts_with_ignore_case(s, len, (const uint8_t *)"false", 5)) {
+        *value = false;
+        *consumed = 5;
+        return true;
+    }
+    return false;
+}
+
+/* ------------------------------------------------------------------------
+ * Paths: '/' or '\\' between components, '/' written
+ * --------------------------------------------------------------------- */
+
+FXT_DEF bool fxt_path_is_separator(uint8_t c) { return c == '/' || c == '\\'; }
+FXT_DEF bool fxt_path_is_absolute(const uint8_t *p, size_t len) { return len > 0 && fxt_path_is_separator(p[0]); }
+FXT_DEF bool fxt_path_last_separator(const uint8_t *p, size_t len, size_t *at) {
+    for (size_t i = len; i > 0; i--) {
+        if (fxt_path_is_separator(p[i - 1])) {
+            *at = i - 1;
+            return true;
+        }
+    }
+    return false;
+}
+FXT_DEF fxt_span fxt_path_basename(const uint8_t *p, size_t len) {
+    size_t end = len, cut;
+    while (end > 0 && fxt_path_is_separator(p[end - 1])) end--;
+    size_t start = fxt_path_last_separator(p, end, &cut) ? cut + 1 : 0;
+    return fxt_span_make(start, end - start);
+}
+/* False for a path of one component; the root stays "/". */
+FXT_DEF bool fxt_path_dirname(const uint8_t *p, size_t len, fxt_span *out) {
+    size_t end = len, cut;
+    while (end > 0 && fxt_path_is_separator(p[end - 1])) end--;
+    if (!fxt_path_last_separator(p, end, &cut)) return false;
+    *out = fxt_span_make(0, cut == 0 ? 1 : cut);
+    return true;
+}
+/* With its dot; empty for none, and for a name that only starts with one. */
+FXT_DEF fxt_span fxt_path_extension(const uint8_t *p, size_t len) {
+    fxt_span base = fxt_path_basename(p, len);
+    if (base.len == 0) return fxt_span_make(base.start, 0);
+    size_t dot;
+    if (!fxt_find_scalar_last(p + base.start, base.len, '.', &dot) || dot == 0) return fxt_span_make(base.start + base.len, 0);
+    return fxt_span_make(base.start + dot, base.len - dot);
+}
+FXT_DEF fxt_span fxt_path_stem(const uint8_t *p, size_t len) {
+    fxt_span base = fxt_path_basename(p, len);
+    fxt_span ext = fxt_path_extension(p, len);
+    return fxt_span_make(base.start, base.len - ext.len);
+}
+FXT_DEF bool fxt_path_has_extension(const uint8_t *p, size_t len, const uint8_t *ext, size_t ext_len) {
+    fxt_span actual = fxt_path_extension(p, len);
+    if (actual.len == 0) return ext_len == 0;
+    if (ext_len > 0 && ext[0] == '.') return fxt_eql_ignore_case(p + actual.start, actual.len, ext, ext_len);
+    return fxt_eql_ignore_case(p + actual.start + 1, actual.len - 1, ext, ext_len);
+}
+FXT_DEF bool fxt_path_component_next(const uint8_t *p, size_t len, size_t *index, fxt_span *out) {
+    size_t i = *index;
+    while (i < len && fxt_path_is_separator(p[i])) i++;
+    if (i >= len) {
+        *index = i;
+        return false;
+    }
+    size_t start = i;
+    while (i < len && !fxt_path_is_separator(p[i])) i++;
+    *index = i;
+    *out = fxt_span_make(start, i - start);
+    return true;
+}
+/* One more part of a join into out, which *written bytes of are used: the
+ * part without separators at either end, after a '/'; an empty one adds
+ * nothing. */
+FXT_DEF fxt_status fxt_path_join_part(uint8_t *out, size_t capacity, size_t *written, const uint8_t *part, size_t part_len) {
+    static const uint8_t seps[2] = { '/', '\\' };
+    fxt_span t = fxt_trim(part, part_len, seps, 2);
+    if (t.len == 0) return FXT_OK;
+    size_t w = *written;
+    if (w != 0) {
+        if (w + 1 > capacity) return FXT_NO_SPACE;
+        out[w++] = '/';
+    }
+    if (w + t.len > capacity) return FXT_NO_SPACE;
+    for (size_t i = 0; i < t.len; i++) out[w + i] = part[t.start + i];
+    *written = w + t.len;
+    return FXT_OK;
+}
+FXT_DEF bool fxt_path_last_component_start(const uint8_t *buf, size_t written, size_t root_len, size_t *start) {
+    if (written <= root_len) return false;
+    for (size_t i = written; i > root_len; i--) {
+        if (buf[i - 1] == '/') {
+            *start = i;
+            return true;
+        }
+    }
+    *start = root_len;
+    return true;
+}
+/* "." and ".." resolved, separators made single '/'s; ".." past the root of
+ * an absolute path is FXT_ESCAPES_ROOT, and an empty result is ".". */
+FXT_DEF fxt_status fxt_path_normalize(uint8_t *out, size_t capacity, const uint8_t *p, size_t len, size_t *written) {
+    bool absolute = fxt_path_is_absolute(p, len);
+    size_t root_len = absolute ? 1 : 0, w = 0, index = 0, start;
+    fxt_span c;
+    if (absolute) {
+        if (capacity < 1) return FXT_NO_SPACE;
+        out[0] = '/';
+        w = 1;
+    }
+    while (fxt_path_component_next(p, len, &index, &c)) {
+        const uint8_t *cp = p + c.start;
+        if (c.len == 1 && cp[0] == '.') continue;
+        if (c.len == 2 && cp[0] == '.' && cp[1] == '.') {
+            if (fxt_path_last_component_start(out, w, root_len, &start)) {
+                if (!(w - start == 2 && out[start] == '.' && out[start + 1] == '.')) {
+                    w = start <= root_len ? root_len : start - 1;
+                    continue;
+                }
+            } else if (absolute) {
+                return FXT_ESCAPES_ROOT;
+            }
+        }
+        if (w > root_len) {
+            if (w + 1 > capacity) return FXT_NO_SPACE;
+            out[w++] = '/';
+        }
+        if (w + c.len > capacity) return FXT_NO_SPACE;
+        for (size_t i = 0; i < c.len; i++) out[w + i] = cp[i];
+        w += c.len;
+    }
+    if (w == 0) {
+        if (capacity < 1) return FXT_NO_SPACE;
+        out[0] = '.';
+        w = 1;
+    }
+    *written = w;
+    return FXT_OK;
+}
+
+/* ------------------------------------------------------------------------
+ * Glob patterns: *, ?, [abc], [a-z], [!x], \x; with cross_separator false,
+ * * stays inside a component and ** is any number of them
+ * --------------------------------------------------------------------- */
+
+typedef struct fxt_glob_options {
+    bool case_sensitive, cross_separator;
+    uint8_t separator;
+} fxt_glob_options;
+
+FXT_DEF bool fxt_glob_eql(uint8_t a, uint8_t b, fxt_glob_options o) {
+    return o.case_sensitive ? a == b : fxt_to_lower(a) == fxt_to_lower(b);
+}
+FXT_DEF size_t fxt_glob_codepoint_len(const uint8_t *t, size_t t_len, size_t index) {
+    uint32_t cp;
+    unsigned n;
+    if (!fxt_utf8_decode_lossy(t + index, t_len - index, &cp, &n)) return 1;
+    return n;
+}
+FXT_DEF bool fxt_glob_in_range(uint8_t c, uint8_t low, uint8_t high, fxt_glob_options o) {
+    if (o.case_sensitive) return c >= low && c <= high;
+    uint8_t lc = fxt_to_lower(c), uc = fxt_to_upper(c);
+    return (lc >= fxt_to_lower(low) && lc <= fxt_to_lower(high)) || (uc >= fxt_to_upper(low) && uc <= fxt_to_upper(high));
+}
+/* A [class] at pattern[open] against one byte; *p_len the pattern it took. */
+FXT_DEF bool fxt_glob_class(const uint8_t *pat, size_t p_len, size_t open, uint8_t c, fxt_glob_options o, size_t *taken) {
+    size_t i = open + 1;
+    bool negated = false, found = false, first = true;
+    if (i < p_len && (pat[i] == '!' || pat[i] == '^')) {
+        negated = true;
+        i++;
+    }
+    while (i < p_len) {
+        if (pat[i] == ']' && !first) {
+            if (found == negated) return false;
+            *taken = i + 1 - open;
+            return true;
+        }
+        uint8_t low = pat[i];
+        if (low == '\\' && i + 1 < p_len) low = pat[++i];
+        i++;
+        if (i + 1 < p_len && pat[i] == '-' && pat[i + 1] != ']') {
+            uint8_t high = pat[++i];
+            if (high == '\\' && i + 1 < p_len) high = pat[++i];
+            i++;
+            if (fxt_glob_in_range(c, low, high, o)) found = true;
+        } else if (fxt_glob_eql(low, c, o)) {
+            found = true;
+        }
+        first = false;
+    }
+    /* Never closed: the '[' is a byte like any other. */
+    if (!fxt_glob_eql('[', c, o)) return false;
+    *taken = 1;
+    return true;
+}
+FXT_DEF bool fxt_glob_one(const uint8_t *pat, size_t p_len, size_t p, const uint8_t *t, size_t t_len, size_t ti,
+                          fxt_glob_options o, size_t *p_step, size_t *t_step) {
+    switch (pat[p]) {
+    case '?':
+        *p_step = 1;
+        *t_step = fxt_glob_codepoint_len(t, t_len, ti);
+        return true;
+    case '[':
+        if (!fxt_glob_class(pat, p_len, p, t[ti], o, p_step)) return false;
+        *t_step = 1;
+        return true;
+    case '\\':
+        if (p + 1 >= p_len || !fxt_glob_eql(pat[p + 1], t[ti], o)) return false;
+        *p_step = 2;
+        *t_step = 1;
+        return true;
+    default:
+        if (!fxt_glob_eql(pat[p], t[ti], o)) return false;
+        *p_step = 1;
+        *t_step = 1;
+        return true;
+    }
+}
+FXT_DEF bool fxt_glob_segment(const uint8_t *pat, size_t p_len, const uint8_t *t, size_t t_len, fxt_glob_options o) {
+    size_t p = 0, ti = 0, star_t = 0, ps, ts;
+    bool have_star = false;
+    size_t star_p = 0;
+    while (ti < t_len) {
+        if (p < p_len && pat[p] == '*') {
+            while (p < p_len && pat[p] == '*') p++;
+            have_star = true;
+            star_p = p;
+            star_t = ti;
+            continue;
+        }
+        if (p < p_len && fxt_glob_one(pat, p_len, p, t, t_len, ti, o, &ps, &ts)) {
+            p += ps;
+            ti += ts;
+            continue;
+        }
+        if (!have_star || star_t >= t_len) return false;
+        star_t += fxt_glob_codepoint_len(t, t_len, star_t);
+        p = star_p;
+        ti = star_t;
+    }
+    while (p < p_len && pat[p] == '*') p++;
+    return p == p_len;
+}
+FXT_DEF bool fxt_glob_next_component(const uint8_t *s, size_t len, size_t *offset, uint8_t sep, fxt_span *out) {
+    size_t i = *offset;
+    while (i < len && s[i] == sep) i++;
+    if (i >= len) {
+        *offset = i;
+        return false;
+    }
+    size_t start = i;
+    while (i < len && s[i] != sep) i++;
+    *offset = i;
+    *out = fxt_span_make(start, i - start);
+    return true;
+}
+FXT_DEF bool fxt_glob_components(const uint8_t *pat, size_t p_len, const uint8_t *t, size_t t_len, fxt_glob_options o) {
+    size_t p_off = 0, t_off = 0, star_p = 0, star_t = 0;
+    bool have_star = false;
+    fxt_span tc, pc;
+    for (;;) {
+        size_t t_next = t_off;
+        if (!fxt_glob_next_component(t, t_len, &t_next, o.separator, &tc)) break;
+        size_t p_next = p_off;
+        if (fxt_glob_next_component(pat, p_len, &p_next, o.separator, &pc)) {
+            if (pc.len == 2 && pat[pc.start] == '*' && pat[pc.start + 1] == '*') {
+                p_off = p_next;
+                have_star = true;
+                star_p = p_next;
+                star_t = t_off;
+                continue;
+            }
+            if (fxt_glob_segment(pat + pc.start, pc.len, t + tc.start, tc.len, o)) {
+                p_off = p_next;
+                t_off = t_next;
+                continue;
+            }
+        }
+        if (!have_star) return false;
+        size_t skip = star_t;
+        if (!fxt_glob_next_component(t, t_len, &skip, o.separator, &tc)) return false;
+        star_t = skip;
+        t_off = skip;
+        p_off = star_p;
+    }
+    while (fxt_glob_next_component(pat, p_len, &p_off, o.separator, &pc)) {
+        if (!(pc.len == 2 && pat[pc.start] == '*' && pat[pc.start + 1] == '*')) return false;
+    }
+    return true;
+}
+FXT_DEF bool fxt_glob_match(const uint8_t *pat, size_t p_len, const uint8_t *t, size_t t_len, fxt_glob_options o) {
+    return o.cross_separator ? fxt_glob_segment(pat, p_len, t, t_len, o) : fxt_glob_components(pat, p_len, t, t_len, o);
+}
+
+/* ------------------------------------------------------------------------
+ * Fuzzy matching
+ * --------------------------------------------------------------------- */
+
+FXT_DEF bool fxt_fuzzy_eql(uint8_t a, uint8_t b, bool case_sensitive) {
+    return case_sensitive ? a == b : fxt_to_lower(a) == fxt_to_lower(b);
+}
+FXT_DEF bool fxt_fuzzy_word_start(const uint8_t *h, size_t i) {
+    if (i == 0) return true;
+    uint8_t prev = h[i - 1], cur = h[i];
+    if (prev == '_' || prev == '-' || prev == '.' || prev == '/' || prev == ' ') return true;
+    return fxt_is_lower(prev) && fxt_is_upper(cur);
+}
+/* How well needle's bytes appear in order in haystack; false when they do
+ * not all appear. Higher is better: consecutive runs, word starts and an
+ * early start score, gaps and unmatched tail cost. */
+FXT_DEF bool fxt_fuzzy_score(const uint8_t *needle, size_t n_len, const uint8_t *h, size_t h_len, bool case_sensitive, int32_t *out) {
+    if (n_len == 0) {
+        *out = 0;
+        return true;
+    }
+    if (n_len > h_len) return false;
+    int32_t total = 0;
+    size_t hi = 0, prev = 0;
+    bool have_prev = false;
+    for (size_t k = 0; k < n_len; k++) {
+        while (hi < h_len && !fxt_fuzzy_eql(needle[k], h[hi], case_sensitive)) hi++;
+        if (hi >= h_len) return false;
+        total += 16;
+        if (hi == 0) total += 20;
+        if (fxt_fuzzy_word_start(h, hi)) total += 30;
+        if (have_prev) {
+            if (hi == prev + 1) {
+                total += 15;
+            } else {
+                size_t gap = hi - prev - 1;
+                total += -4 * (int32_t)(gap < 32 ? gap : 32);
+            }
+        }
+        prev = hi;
+        have_prev = true;
+        hi++;
+    }
+    size_t tail = h_len - n_len;
+    total += -1 * (int32_t)(tail < 64 ? tail : 64);
+    *out = total;
+    return true;
+}
+typedef struct fxt_ranked { size_t index; int32_t score; } fxt_ranked;
+/* A candidate into out, kept best first, *count of capacity used: in when
+ * there is room or it beats the worst, which it then replaces. */
+FXT_DEF void fxt_rank_insert(fxt_ranked *out, size_t *count, size_t capacity, size_t index, int32_t score) {
+    size_t n = *count;
+    if (capacity == 0) return;
+    if (n < capacity) {
+        out[n].index = index;
+        out[n].score = score;
+        n++;
+    } else if (score > out[n - 1].score) {
+        out[n - 1].index = index;
+        out[n - 1].score = score;
+    } else {
+        return;
+    }
+    for (size_t j = n - 1; j > 0 && out[j].score > out[j - 1].score; j--) {
+        fxt_ranked t = out[j];
+        out[j] = out[j - 1];
+        out[j - 1] = t;
+    }
+    *count = n;
+}
+/* Levenshtein distance, given up past max: FXT_OK with it, FXT_NOT_FOUND
+ * past max, FXT_INPUT_TOO_LONG past FXT_MAX_DISTANCE_LEN bytes. */
+FXT_DEF fxt_status fxt_edit_distance(const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len, size_t max, size_t *out) {
+    const uint8_t *sh = a_len <= b_len ? a : b, *lo = a_len <= b_len ? b : a;
+    size_t s_len = a_len <= b_len ? a_len : b_len, l_len = a_len <= b_len ? b_len : a_len;
+    if (l_len > FXT_MAX_DISTANCE_LEN) return FXT_INPUT_TOO_LONG;
+    if (l_len - s_len > max) return FXT_NOT_FOUND;
+    if (s_len == 0) {
+        if (l_len > max) return FXT_NOT_FOUND;
+        *out = l_len;
+        return FXT_OK;
+    }
+    size_t row[FXT_MAX_DISTANCE_LEN + 1];
+    for (size_t i = 0; i <= s_len; i++) row[i] = i;
+    for (size_t i = 1; i <= l_len; i++) {
+        size_t diag = row[0];
+        row[0] = i;
+        size_t best = row[0];
+        for (size_t j = 1; j <= s_len; j++) {
+            size_t cost = lo[i - 1] == sh[j - 1] ? 0 : 1;
+            size_t sub = diag + cost, ins = row[j] + 1, del = row[j - 1] + 1;
+            diag = row[j];
+            size_t m = ins < del ? ins : del;
+            row[j] = sub < m ? sub : m;
+            if (row[j] < best) best = row[j];
+        }
+        if (best > max) return FXT_NOT_FOUND;
+    }
+    if (row[s_len] > max) return FXT_NOT_FOUND;
+    *out = row[s_len];
+    return FXT_OK;
+}
+/* One candidate of a closest-match search: the limit tightens to one under
+ * the best so far, so only a strictly better candidate replaces it. */
+FXT_DEF fxt_status fxt_closest_step(const uint8_t *needle, size_t n_len, const uint8_t *cand, size_t c_len, size_t index,
+                                    size_t max_edits, bool *have, size_t *best_index, size_t *best_distance) {
+    size_t limit = max_edits;
+    if (*have) {
+        size_t tighter = *best_distance > 0 ? *best_distance - 1 : 0;
+        if (tighter < limit) limit = tighter;
+    }
+    size_t d;
+    fxt_status st = fxt_edit_distance(needle, n_len, cand, c_len, limit, &d);
+    if (st == FXT_NOT_FOUND) return FXT_OK;
+    if (st != FXT_OK) return st;
+    if (!*have || d < *best_distance) {
+        *have = true;
+        *best_index = index;
+        *best_distance = d;
+    }
+    return FXT_OK;
+}
+
+/* ------------------------------------------------------------------------
+ * Word wrapping
+ * --------------------------------------------------------------------- */
+
+/* The width of one codepoint, as the caller's font has it. */
+typedef uint16_t (*fxt_measure_fn)(void *context, uint32_t codepoint);
+
+/* Every codepoint one wide. */
+FXT_DEF uint16_t fxt_measure_each(void *context, uint32_t codepoint) {
+    (void)context;
+    (void)codepoint;
+    return 1;
+}
+/* A terminal's: combining marks and zero-width spaces none, East Asian wide
+ * and emoji two, everything else one. */
+FXT_DEF uint16_t fxt_measure_monospace(void *context, uint32_t cp) {
+    (void)context;
+    if (cp == 0) return 0;
+    if ((cp >= 0x0300 && cp <= 0x036F) || (cp >= 0x200B && cp <= 0x200F) || (cp >= 0xFE00 && cp <= 0xFE0F) ||
+        (cp >= 0x20D0 && cp <= 0x20FF)) return 0;
+    if ((cp >= 0x1100 && cp <= 0x115F) || (cp >= 0x2E80 && cp <= 0x303E) || (cp >= 0x3041 && cp <= 0x33FF) ||
+        (cp >= 0x3400 && cp <= 0x4DBF) || (cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0xA000 && cp <= 0xA4CF) ||
+        (cp >= 0xAC00 && cp <= 0xD7A3) || (cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0xFE30 && cp <= 0xFE6F) ||
+        (cp >= 0xFF00 && cp <= 0xFF60) || (cp >= 0xFFE0 && cp <= 0xFFE6) || (cp >= 0x1F300 && cp <= 0x1F9FF) ||
+        (cp >= 0x20000 && cp <= 0x3FFFD)) return 2;
+    return 1;
+}
+FXT_DEF size_t fxt_measure_text(const uint8_t *s, size_t len, fxt_measure_fn measure, void *context) {
+    size_t total = 0, i = 0;
+    uint32_t cp;
+    unsigned n;
+    while (fxt_utf8_decode_lossy(s + i, len - i, &cp, &n)) {
+        total += measure(context, cp);
+        i += n;
+    }
+    return total;
+}
+FXT_DEF size_t fxt_wrap_trim_trailing(const uint8_t *s, size_t start, size_t end) {
+    while (end > start && (s[end - 1] == ' ' || s[end - 1] == '\t')) end--;
+    return end;
+}
+FXT_DEF size_t fxt_wrap_skip_spaces(const uint8_t *s, size_t len, size_t from) {
+    while (from < len && (s[from] == ' ' || s[from] == '\t')) from++;
+    return from;
+}
+/* The next line of text wrapped to width: at the last space that fits, or
+ * mid-word when a word is wider than the line and break_long_words is set.
+ * A "\n" always ends a line. */
+FXT_DEF bool fxt_wrap_next(const uint8_t *s, size_t len, size_t *index, size_t width, fxt_measure_fn measure, void *context,
+                           bool break_long_words, fxt_span *out) {
+    if (*index >= len) return false;
+    size_t start = *index, used = 0, i = start, word_end = 0;
+    bool have_word_end = false, previous_was_space = false;
+    uint32_t cp;
+    unsigned n;
+    while (i < len) {
+        fxt_utf8_decode_lossy(s + i, len - i, &cp, &n);
+        if (cp == '\n') {
+            *index = i + n;
+            *out = fxt_span_make(start, fxt_wrap_trim_trailing(s, start, i) - start);
+            return true;
+        }
+        bool is_space = cp == ' ' || cp == '\t';
+        size_t w = measure(context, cp);
+        if (!is_space && used + w > width && i > start) {
+            if (have_word_end && word_end > start) {
+                *index = fxt_wrap_skip_spaces(s, len, word_end);
+                *out = fxt_span_make(start, word_end - start);
+                return true;
+            }
+            if (break_long_words) {
+                *index = i;
+                *out = fxt_span_make(start, fxt_wrap_trim_trailing(s, start, i) - start);
+                return true;
+            }
+            size_t end = i;
+            while (end < len && s[end] != ' ' && s[end] != '\t' && s[end] != '\n') end++;
+            *index = fxt_wrap_skip_spaces(s, len, end);
+            *out = fxt_span_make(start, end - start);
+            return true;
+        }
+        if (is_space && !previous_was_space) {
+            word_end = i;
+            have_word_end = true;
+        }
+        previous_was_space = is_space;
+        used += w;
+        i += n;
+    }
+    *index = len;
+    *out = fxt_span_make(start, fxt_wrap_trim_trailing(s, start, len) - start);
+    return true;
+}
+
+/* ------------------------------------------------------------------------
+ * Replacing
+ * --------------------------------------------------------------------- */
+
+/* The length s has with every needle replaced. */
+FXT_DEF size_t fxt_replacement_size(const uint8_t *s, size_t len, const uint8_t *needle, size_t n_len, size_t r_len) {
+    size_t k = fxt_count(s, len, needle, n_len);
+    return len - k * n_len + k * r_len;
+}
+/* s with every needle replaced, into out (fxt_replacement_size bytes). */
+FXT_DEF size_t fxt_replace(const uint8_t *s, size_t len, const uint8_t *needle, size_t n_len, const uint8_t *r, size_t r_len, uint8_t *out) {
+    size_t i = 0, w = 0, at, k = 0;
+    if (n_len == 0) {
+        for (size_t j = 0; j < len; j++) out[j] = s[j];
+        return 0;
+    }
+    while (fxt_find_pos(s, len, i, needle, n_len, &at)) {
+        for (size_t j = i; j < at; j++) out[w++] = s[j];
+        for (size_t j = 0; j < r_len; j++) out[w++] = r[j];
+        i = at + n_len;
+        k++;
+    }
+    for (size_t j = i; j < len; j++) out[w++] = s[j];
+    return k;
+}
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* FLUXION_TEXT_H */

@@ -12,6 +12,8 @@
 //! drop or a `std.Io.Dir` call will hand you.
 
 const std = @import("std");
+const native = @import("native.zig");
+const fxc = native.c;
 const testing = std.testing;
 
 const View = @import("View.zig");
@@ -20,58 +22,36 @@ const View = @import("View.zig");
 pub const separator: u8 = '/';
 
 pub fn isSeparator(c: u8) bool {
-    return c == '/' or c == '\\';
-}
-
-fn lastSeparator(p: []const u8) ?usize {
-    var i = p.len;
-    while (i > 0) {
-        i -= 1;
-        if (isSeparator(p[i])) return i;
-    }
-    return null;
+    return fxc.fxt_path_is_separator(c);
 }
 
 /// True if the path starts at the root of its namespace.
 pub fn isAbsolute(p: []const u8) bool {
-    return p.len > 0 and isSeparator(p[0]);
+    return fxc.fxt_path_is_absolute(p.ptr, p.len);
 }
 
 /// The final component: `"a/b/c.png"` -> `"c.png"`.
 pub fn basename(p: []const u8) View {
-    // A trailing separator is ignored, so "a/b/" has basename "b".
-    var end = p.len;
-    while (end > 0 and isSeparator(p[end - 1])) end -= 1;
-    const cut = lastSeparator(p[0..end]);
-    const start = if (cut) |i| i + 1 else 0;
-    return .init(p[start..end]);
+    return .init(native.sub(p, fxc.fxt_path_basename(p.ptr, p.len)));
 }
 
 /// Everything before the final component: `"a/b/c.png"` -> `"a/b"`.
 /// Null when there is no separator at all.
 pub fn dirname(p: []const u8) ?View {
-    var end = p.len;
-    while (end > 0 and isSeparator(p[end - 1])) end -= 1;
-    const cut = lastSeparator(p[0..end]) orelse return null;
-    if (cut == 0) return .init(p[0..1]); // keep the root "/"
-    return .init(p[0..cut]);
+    var dir: fxc.fxt_span = undefined;
+    if (!fxc.fxt_path_dirname(p.ptr, p.len, &dir)) return null;
+    return .init(native.sub(p, dir));
 }
 
 /// The extension including its dot: `"c.png"` -> `".png"`. Empty when there is
 /// none. A leading dot does not count, so `".gitignore"` has no extension.
 pub fn extension(p: []const u8) View {
-    const base = basename(p).bytes;
-    if (base.len == 0) return .init(base[0..0]);
-    const dot = std.mem.findScalarLast(u8, base, '.') orelse return .init(base[base.len..]);
-    if (dot == 0) return .init(base[base.len..]);
-    return .init(base[dot..]);
+    return .init(native.sub(p, fxc.fxt_path_extension(p.ptr, p.len)));
 }
 
 /// The final component without its extension: `"a/b/c.png"` -> `"c"`.
 pub fn stem(p: []const u8) View {
-    const base = basename(p).bytes;
-    const ext = extension(p).bytes;
-    return .init(base[0 .. base.len - ext.len]);
+    return .init(native.sub(p, fxc.fxt_path_stem(p.ptr, p.len)));
 }
 
 /// The whole path minus the extension: `"a/b/c.png"` -> `"a/b/c"`.
@@ -81,11 +61,7 @@ pub fn withoutExtension(p: []const u8) View {
 
 /// Case-insensitive extension test. `ext` may be given with or without its dot.
 pub fn hasExtension(p: []const u8, ext: []const u8) bool {
-    const actual = extension(p).bytes;
-    if (actual.len == 0) return ext.len == 0;
-    const wanted = if (ext.len > 0 and ext[0] == '.') ext else null;
-    if (wanted) |w| return std.ascii.eqlIgnoreCase(actual, w);
-    return std.ascii.eqlIgnoreCase(actual[1..], ext);
+    return fxc.fxt_path_has_extension(p.ptr, p.len, ext.ptr, ext.len);
 }
 
 /// Walk the non-empty components of a path, treating both separators alike.
@@ -94,14 +70,9 @@ pub const ComponentIterator = struct {
     index: usize = 0,
 
     pub fn next(self: *ComponentIterator) ?View {
-        while (self.index < self.bytes.len and isSeparator(self.bytes[self.index]))
-            self.index += 1;
-        if (self.index >= self.bytes.len) return null;
-
-        const start = self.index;
-        while (self.index < self.bytes.len and !isSeparator(self.bytes[self.index]))
-            self.index += 1;
-        return .init(self.bytes[start..self.index]);
+        var component: fxc.fxt_span = undefined;
+        if (!fxc.fxt_path_component_next(self.bytes.ptr, self.bytes.len, &self.index, &component)) return null;
+        return .init(native.sub(self.bytes, component));
     }
 
     pub fn reset(self: *ComponentIterator) void {
@@ -122,20 +93,17 @@ pub const Error = error{
 
 /// Join `parts` with `/` into `buf`, skipping empty parts and collapsing
 /// separators. Returns the slice of `buf` that was written.
+fn pathStatus(status: c_uint) Error!void {
+    return switch (status) {
+        fxc.FXT_OK => {},
+        fxc.FXT_ESCAPES_ROOT => error.EscapesRoot,
+        else => error.NoSpace,
+    };
+}
+
 pub fn joinBuf(buf: []u8, parts: []const []const u8) Error![]u8 {
     var written: usize = 0;
-    for (parts) |part| {
-        const trimmed = std.mem.trim(u8, part, "/\\");
-        if (trimmed.len == 0) continue;
-        if (written != 0) {
-            if (written + 1 > buf.len) return error.NoSpace;
-            buf[written] = separator;
-            written += 1;
-        }
-        if (written + trimmed.len > buf.len) return error.NoSpace;
-        @memcpy(buf[written..][0..trimmed.len], trimmed);
-        written += trimmed.len;
-    }
+    for (parts) |part| try pathStatus(fxc.fxt_path_join_part(buf.ptr, buf.len, &written, part.ptr, part.len));
     return buf[0..written];
 }
 
@@ -156,64 +124,9 @@ pub fn join(allocator: std.mem.Allocator, parts: []const []const u8) ![]u8 {
 /// above it to resolve them against. An absolute path may not: `/..` is an
 /// error rather than a silent no-op, since it usually means a bad asset id.
 pub fn normalizeBuf(buf: []u8, p: []const u8) Error![]u8 {
-    const absolute = isAbsolute(p);
-    // Bytes at the front that `..` may never eat into: the leading "/", if any.
-    const root_len: usize = if (absolute) 1 else 0;
-    var written: usize = 0;
-
-    if (absolute) {
-        if (buf.len < 1) return error.NoSpace;
-        buf[0] = separator;
-        written = 1;
-    }
-
-    var it = components(p);
-    while (it.next()) |component| {
-        const c = component.bytes;
-        if (std.mem.eql(u8, c, ".")) continue;
-
-        if (std.mem.eql(u8, c, "..")) {
-            if (lastComponentStart(buf, written, root_len)) |start| {
-                if (!std.mem.eql(u8, buf[start..written], "..")) {
-                    // Drop the previous component along with its separator.
-                    written = if (start <= root_len) root_len else start - 1;
-                    continue;
-                }
-                // The previous component is itself a "..", so it cannot be
-                // popped through; fall through and stack another one.
-            } else if (absolute) {
-                return error.EscapesRoot;
-            }
-        }
-
-        if (written > root_len) {
-            if (written + 1 > buf.len) return error.NoSpace;
-            buf[written] = separator;
-            written += 1;
-        }
-        if (written + c.len > buf.len) return error.NoSpace;
-        @memcpy(buf[written..][0..c.len], c);
-        written += c.len;
-    }
-
-    if (written == 0) {
-        if (buf.len < 1) return error.NoSpace;
-        buf[0] = '.';
-        return buf[0..1];
-    }
+    var written: usize = undefined;
+    try pathStatus(fxc.fxt_path_normalize(buf.ptr, buf.len, p.ptr, p.len, &written));
     return buf[0..written];
-}
-
-/// Offset where the final component of `buf[0..written]` begins, or null when
-/// there is no component to speak of.
-fn lastComponentStart(buf: []const u8, written: usize, root_len: usize) ?usize {
-    if (written <= root_len) return null;
-    var i = written;
-    while (i > root_len) {
-        i -= 1;
-        if (buf[i] == separator) return i + 1;
-    }
-    return root_len;
 }
 
 /// Like `normalizeBuf`, but allocating. Caller owns the result.

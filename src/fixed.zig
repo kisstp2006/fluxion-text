@@ -12,6 +12,8 @@
 //! as `std.AutoHashMap` keys and to compare with `std.meta.eql`.
 
 const std = @import("std");
+const native = @import("native.zig");
+const fxc = native.c;
 const testing = std.testing;
 
 const View = @import("View.zig");
@@ -167,23 +169,31 @@ pub fn Fixed(comptime capacity_bytes: usize) type {
         // -----------------------------------------------------------------
 
         pub fn eql(self: *const Self, other: *const Self) bool {
-            return std.mem.eql(u8, self.slice(), other.slice());
+            const a = self.slice();
+            const b = other.slice();
+            return fxc.fxt_eql(a.ptr, a.len, b.ptr, b.len);
         }
 
         pub fn eqlBytes(self: *const Self, other: []const u8) bool {
-            return std.mem.eql(u8, self.slice(), other);
+            const a = self.slice();
+            return fxc.fxt_eql(a.ptr, a.len, other.ptr, other.len);
         }
 
         pub fn order(self: *const Self, other: *const Self) std.math.Order {
-            return std.mem.order(u8, self.slice(), other.slice());
+            const a = self.slice();
+            const b = other.slice();
+            return native.order(fxc.fxt_order(a.ptr, a.len, b.ptr, b.len));
         }
 
         pub fn lessThan(self: *const Self, other: *const Self) bool {
-            return std.mem.lessThan(u8, self.slice(), other.slice());
+            const a = self.slice();
+            const b = other.slice();
+            return fxc.fxt_order(a.ptr, a.len, b.ptr, b.len) < 0;
         }
 
         pub fn hash(self: *const Self) u64 {
-            return std.hash.Wyhash.hash(0, self.slice());
+            const a = self.slice();
+            return fxc.fxt_wyhash(0, a.ptr, a.len);
         }
 
         /// Print with `{f}`.

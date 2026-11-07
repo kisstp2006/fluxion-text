@@ -7,6 +7,8 @@
 //! and `Parser` types are built on top of it.
 
 const std = @import("std");
+const native = @import("native.zig");
+const fxc = native.c;
 const unicode = std.unicode;
 const testing = std.testing;
 
@@ -44,6 +46,29 @@ pub const EncodeError = error{
 };
 
 /// One decoded codepoint together with the number of bytes it occupied.
+/// What a C status means to `decode` and its kin.
+fn decodeStatus(status: c_uint) DecodeError!void {
+    return switch (status) {
+        fxc.FXT_OK => {},
+        fxc.FXT_INVALID_START_BYTE => error.InvalidStartByte,
+        fxc.FXT_TRUNCATED => error.Truncated,
+        fxc.FXT_INVALID_CONTINUATION => error.InvalidContinuation,
+        fxc.FXT_OVERLONG_ENCODING => error.OverlongEncoding,
+        fxc.FXT_SURROGATE_HALF => error.SurrogateHalf,
+        else => error.CodepointTooLarge,
+    };
+}
+
+/// What a C status means to `encode` and its kin.
+fn encodeStatus(status: c_uint) EncodeError!void {
+    return switch (status) {
+        fxc.FXT_OK => {},
+        fxc.FXT_SURROGATE_HALF => error.SurrogateHalf,
+        fxc.FXT_BUFFER_TOO_SMALL => error.BufferTooSmall,
+        else => error.CodepointTooLarge,
+    };
+}
+
 pub const Decoded = struct {
     codepoint: u21,
     len: u3,
@@ -51,39 +76,38 @@ pub const Decoded = struct {
 
 /// True if `byte` is a UTF-8 continuation byte (0b10xxxxxx).
 pub fn isContinuation(byte: u8) bool {
-    return byte & 0b1100_0000 == 0b1000_0000;
+    return fxc.fxt_utf8_is_continuation(byte);
 }
 
 /// True if `byte` can begin a UTF-8 sequence.
 pub fn isStartByte(byte: u8) bool {
-    return !isContinuation(byte) and byte != 0xC0 and byte != 0xC1 and byte < 0xF5;
+    return fxc.fxt_utf8_is_start_byte(byte);
 }
 
 /// Length in bytes of the sequence beginning with `first_byte`.
 pub fn sequenceLength(first_byte: u8) DecodeError!u3 {
-    return unicode.utf8ByteSequenceLength(first_byte) catch error.InvalidStartByte;
+    const n = fxc.fxt_utf8_sequence_length(first_byte);
+    if (n == 0) return error.InvalidStartByte;
+    return @intCast(n);
 }
 
 /// True if `codepoint` is a UTF-16 surrogate half, which UTF-8 may not encode.
 pub fn isSurrogate(codepoint: u21) bool {
-    return codepoint >= 0xD800 and codepoint <= 0xDFFF;
+    return fxc.fxt_utf8_is_surrogate(codepoint);
 }
 
 /// Number of bytes `codepoint` needs when encoded.
 pub fn encodedLength(codepoint: u21) EncodeError!u3 {
-    if (codepoint > max_codepoint) return error.CodepointTooLarge;
-    if (isSurrogate(codepoint)) return error.SurrogateHalf;
-    return unicode.utf8CodepointSequenceLength(codepoint) catch error.CodepointTooLarge;
+    var n: c_uint = undefined;
+    try encodeStatus(fxc.fxt_utf8_encoded_length(codepoint, &n));
+    return @intCast(n);
 }
 
 /// Encode `codepoint` into `out`, returning the number of bytes written.
 pub fn encode(codepoint: u21, out: []u8) EncodeError!u3 {
-    const len = try encodedLength(codepoint);
-    if (out.len < len) return error.BufferTooSmall;
-    return unicode.utf8Encode(codepoint, out) catch |err| switch (err) {
-        error.CodepointTooLarge => error.CodepointTooLarge,
-        error.Utf8CannotEncodeSurrogateHalf => error.SurrogateHalf,
-    };
+    var n: c_uint = undefined;
+    try encodeStatus(fxc.fxt_utf8_encode(codepoint, out.ptr, out.len, &n));
+    return @intCast(n);
 }
 
 /// An encoded codepoint held by value, so you can build one without owning a
@@ -103,85 +127,62 @@ pub fn encodeSequence(codepoint: u21) EncodeError!Sequence {
     return seq;
 }
 
-fn decodeChecked(bytes: []const u8) !u21 {
-    return switch (bytes.len) {
-        1 => bytes[0],
-        2 => unicode.utf8Decode2(bytes[0..2].*),
-        3 => unicode.utf8Decode3(bytes[0..3].*),
-        4 => unicode.utf8Decode4(bytes[0..4].*),
-        else => unreachable,
-    };
-}
-
 /// Decode the sequence at the start of `bytes`.
 ///
 /// Rejects overlong encodings, surrogate halves and out-of-range codepoints, so
 /// a successful result is always a valid Unicode scalar value.
 pub fn decode(bytes: []const u8) DecodeError!Decoded {
-    if (bytes.len == 0) return error.Truncated;
-    const len = try sequenceLength(bytes[0]);
-    if (bytes.len < len) return error.Truncated;
-    const codepoint = decodeChecked(bytes[0..len]) catch |err| return switch (err) {
-        error.Utf8ExpectedContinuation => error.InvalidContinuation,
-        error.Utf8OverlongEncoding => error.OverlongEncoding,
-        error.Utf8EncodesSurrogateHalf => error.SurrogateHalf,
-        error.Utf8CodepointTooLarge => error.CodepointTooLarge,
-    };
-    return .{ .codepoint = codepoint, .len = len };
+    var codepoint: u32 = undefined;
+    var n: c_uint = undefined;
+    try decodeStatus(fxc.fxt_utf8_decode(bytes.ptr, bytes.len, &codepoint, &n));
+    return .{ .codepoint = @intCast(codepoint), .len = @intCast(n) };
 }
 
 /// Decode the sequence at the start of `bytes`, substituting `replacement` for
 /// anything malformed. Never fails, and always advances by at least one byte.
 pub fn decodeLossy(bytes: []const u8) ?Decoded {
-    if (bytes.len == 0) return null;
-    return decode(bytes) catch .{ .codepoint = replacement, .len = 1 };
+    var codepoint: u32 = undefined;
+    var n: c_uint = undefined;
+    if (!fxc.fxt_utf8_decode_lossy(bytes.ptr, bytes.len, &codepoint, &n)) return null;
+    return .{ .codepoint = @intCast(codepoint), .len = @intCast(n) };
 }
 
 /// True if every byte of `bytes` is part of a well-formed UTF-8 sequence.
 pub fn validate(bytes: []const u8) bool {
-    return unicode.utf8ValidateSlice(bytes);
+    return fxc.fxt_utf8_validate(bytes.ptr, bytes.len);
 }
 
 /// Number of codepoints in `bytes`.
 pub fn countCodepoints(bytes: []const u8) DecodeError!usize {
-    var it: Iterator = .init(bytes);
-    var n: usize = 0;
-    while (try it.next()) |_| n += 1;
+    var n: usize = undefined;
+    try decodeStatus(fxc.fxt_utf8_count(bytes.ptr, bytes.len, &n));
     return n;
 }
 
 /// True if `index` sits on a codepoint boundary. `bytes.len` counts as one.
 pub fn isBoundary(bytes: []const u8, index: usize) bool {
-    if (index == 0 or index == bytes.len) return true;
-    if (index > bytes.len) return false;
-    return !isContinuation(bytes[index]);
+    return fxc.fxt_utf8_is_boundary(bytes.ptr, bytes.len, index);
 }
 
 /// The largest boundary at or before `index`. Clamp a byte offset with this
 /// before slicing and you can never split a codepoint in half.
 pub fn floorBoundary(bytes: []const u8, index: usize) usize {
-    var i = @min(index, bytes.len);
-    while (i > 0 and i < bytes.len and isContinuation(bytes[i])) i -= 1;
-    return i;
+    return fxc.fxt_utf8_floor_boundary(bytes.ptr, bytes.len, index);
 }
 
 /// The smallest boundary at or after `index`.
 pub fn ceilBoundary(bytes: []const u8, index: usize) usize {
-    var i = @min(index, bytes.len);
-    while (i < bytes.len and isContinuation(bytes[i])) i += 1;
-    return i;
+    return fxc.fxt_utf8_ceil_boundary(bytes.ptr, bytes.len, index);
 }
 
 /// Byte offset of codepoint number `codepoint_index`, or null when the string
 /// holds fewer codepoints than that.
 pub fn byteIndexOfCodepoint(bytes: []const u8, codepoint_index: usize) DecodeError!?usize {
-    var it: Iterator = .init(bytes);
-    var n: usize = 0;
-    while (true) {
-        if (n == codepoint_index) return it.index;
-        if (try it.next() == null) return null;
-        n += 1;
-    }
+    var at: usize = undefined;
+    const status = fxc.fxt_utf8_byte_index_of_codepoint(bytes.ptr, bytes.len, codepoint_index, &at);
+    if (status == fxc.FXT_NOT_FOUND) return null;
+    try decodeStatus(status);
+    return at;
 }
 
 /// How many codepoints precede `byte_index`, or null if it is not a boundary.

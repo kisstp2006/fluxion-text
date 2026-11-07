@@ -11,6 +11,8 @@
 //! `toOwnedSlice`, which leaves the builder empty and reusable.
 
 const std = @import("std");
+const native = @import("native.zig");
+const fxc = native.c;
 const Allocator = std.mem.Allocator;
 const testing = std.testing;
 
@@ -168,12 +170,11 @@ pub fn remove(self: *Builder, start: usize, end: usize) void {
 /// An empty `needle` matches nothing.
 pub fn replaceAll(self: *Builder, needle: []const u8, replacement: []const u8) Allocator.Error!usize {
     if (needle.len == 0) return 0;
-    const n = std.mem.count(u8, self.list.items, needle);
+    const bytes = self.list.items;
+    const n = fxc.fxt_count(bytes.ptr, bytes.len, needle.ptr, needle.len);
     if (n == 0) return 0;
-
-    const size = std.mem.replacementSize(u8, self.list.items, needle, replacement);
-    const out = try self.allocator.alloc(u8, size);
-    _ = std.mem.replace(u8, self.list.items, needle, replacement, out);
+    const out = try self.allocator.alloc(u8, fxc.fxt_replacement_size(bytes.ptr, bytes.len, needle.ptr, needle.len, replacement.len));
+    _ = fxc.fxt_replace(bytes.ptr, bytes.len, needle.ptr, needle.len, replacement.ptr, replacement.len, out.ptr);
     self.list.deinit(self.allocator);
     self.list = .fromOwnedSlice(out);
     return n;
@@ -190,8 +191,8 @@ pub fn pop(self: *Builder) ?u8 {
 
 /// Strip trailing bytes that appear in `set`.
 pub fn trimEnd(self: *Builder, set: []const u8) void {
-    const trimmed = std.mem.trimEnd(u8, self.list.items, set);
-    self.list.shrinkRetainingCapacity(trimmed.len);
+    const bytes = self.list.items;
+    self.list.shrinkRetainingCapacity(fxc.fxt_trim_end(bytes.ptr, bytes.len, set.ptr, set.len).len);
 }
 
 /// Reset the length to zero but keep the allocation for reuse.

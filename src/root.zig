@@ -68,6 +68,7 @@ pub fn join(
 
 test {
     // Pull each module in so `zig build test` runs its tests too.
+    _ = @import("native.zig");
     _ = View;
     _ = Builder;
     _ = Parser;
