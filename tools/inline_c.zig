@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: CC0-1.0
 
-//! Makes the translation of include/fluxion_text.h inline: every
+//! Makes the translation of Code/Foundation/Strings/fluxion_text.h inline: every
 //! `pub fn fxt_...(...) callconv(.c)` becomes `pub inline fn fxt_...(...)`,
 //! so each call is the loop itself wherever it is made, as std.mem's are. A
 //! translated function is an ordinary one, and LLVM leaves the bigger ones

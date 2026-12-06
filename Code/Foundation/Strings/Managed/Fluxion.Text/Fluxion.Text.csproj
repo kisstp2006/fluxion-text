@@ -8,8 +8,8 @@
     <PackageId>Fluxion.Text</PackageId>
     <Version>0.1.0</Version>
     <Description>C# API for the Fluxion.Text C library.</Description>
-    <FluxionTextNativeDir Condition="'$(FluxionTextNativeDir)' == '' and '$(OS)' == 'Windows_NT'">$(MSBuildThisFileDirectory)../../zig-out/bin</FluxionTextNativeDir>
-    <FluxionTextNativeDir Condition="'$(FluxionTextNativeDir)' == ''">$(MSBuildThisFileDirectory)../../zig-out/lib</FluxionTextNativeDir>
+    <FluxionTextNativeDir Condition="'$(FluxionTextNativeDir)' == '' and '$(OS)' == 'Windows_NT'">$(MSBuildThisFileDirectory)../../../../../zig-out/bin</FluxionTextNativeDir>
+    <FluxionTextNativeDir Condition="'$(FluxionTextNativeDir)' == ''">$(MSBuildThisFileDirectory)../../../../../zig-out/lib</FluxionTextNativeDir>
   </PropertyGroup>
   <ItemGroup>
     <None Include="$(FluxionTextNativeDir)/*fluxion_text.so;$(FluxionTextNativeDir)/*fluxion_text.dylib;$(FluxionTextNativeDir)/*fluxion_text.dll"

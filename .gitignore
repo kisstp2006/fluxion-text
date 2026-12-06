@@ -53,6 +53,8 @@ vgcore.*
 Thumbs.db
 desktop.ini
 
-# What dotnet builds of the C# binding.
-managed/**/bin/
-managed/**/obj/
+# What dotnet builds of the C# binding and its tests.
+Code/**/Managed/**/bin/
+Code/**/Managed/**/obj/
+UnitTests/**/bin/
+UnitTests/**/obj/

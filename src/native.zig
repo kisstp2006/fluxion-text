@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: CC0-1.0
 
-//! Where the Zig face of the library meets the C one: `include/fluxion_text.h`
+//! Where the Zig face of the library meets the C one: `Code/Foundation/Strings/fluxion_text.h`
 //! as Zig sees it, and the small conversions every method goes through.
 //!
 //! The header's functions are `static inline` and call nothing outside it,
@@ -9,7 +9,7 @@
 //! offset and a length into it, so the slice a method returns is cut from
 //! the caller's own bytes.
 
-/// `include/fluxion_text.h`, translated.
+/// `Code/Foundation/Strings/fluxion_text.h`, translated.
 pub const c = @import("fluxion_text_c");
 
 /// The piece `span` names of `bytes`.
