@@ -22,36 +22,36 @@ const View = @import("View.zig");
 pub const separator: u8 = '/';
 
 pub fn isSeparator(c: u8) bool {
-    return fxc.fxt_path_is_separator(c);
+    return fxc.fx_text_path_is_separator(c);
 }
 
 /// True if the path starts at the root of its namespace.
 pub fn isAbsolute(p: []const u8) bool {
-    return fxc.fxt_path_is_absolute(p.ptr, p.len);
+    return fxc.fx_text_path_is_absolute(p.ptr, p.len);
 }
 
 /// The final component: `"a/b/c.png"` -> `"c.png"`.
 pub fn basename(p: []const u8) View {
-    return .init(native.sub(p, fxc.fxt_path_basename(p.ptr, p.len)));
+    return .init(native.sub(p, fxc.fx_text_path_basename(p.ptr, p.len)));
 }
 
 /// Everything before the final component: `"a/b/c.png"` -> `"a/b"`.
 /// Null when there is no separator at all.
 pub fn dirname(p: []const u8) ?View {
-    var dir: fxc.fxt_span = undefined;
-    if (!fxc.fxt_path_dirname(p.ptr, p.len, &dir)) return null;
+    var dir: fxc.fx_text_span = undefined;
+    if (!fxc.fx_text_path_dirname(p.ptr, p.len, &dir)) return null;
     return .init(native.sub(p, dir));
 }
 
 /// The extension including its dot: `"c.png"` -> `".png"`. Empty when there is
 /// none. A leading dot does not count, so `".gitignore"` has no extension.
 pub fn extension(p: []const u8) View {
-    return .init(native.sub(p, fxc.fxt_path_extension(p.ptr, p.len)));
+    return .init(native.sub(p, fxc.fx_text_path_extension(p.ptr, p.len)));
 }
 
 /// The final component without its extension: `"a/b/c.png"` -> `"c"`.
 pub fn stem(p: []const u8) View {
-    return .init(native.sub(p, fxc.fxt_path_stem(p.ptr, p.len)));
+    return .init(native.sub(p, fxc.fx_text_path_stem(p.ptr, p.len)));
 }
 
 /// The whole path minus the extension: `"a/b/c.png"` -> `"a/b/c"`.
@@ -61,7 +61,7 @@ pub fn withoutExtension(p: []const u8) View {
 
 /// Case-insensitive extension test. `ext` may be given with or without its dot.
 pub fn hasExtension(p: []const u8, ext: []const u8) bool {
-    return fxc.fxt_path_has_extension(p.ptr, p.len, ext.ptr, ext.len);
+    return fxc.fx_text_path_has_extension(p.ptr, p.len, ext.ptr, ext.len);
 }
 
 /// Walk the non-empty components of a path, treating both separators alike.
@@ -70,8 +70,8 @@ pub const ComponentIterator = struct {
     index: usize = 0,
 
     pub fn next(self: *ComponentIterator) ?View {
-        var component: fxc.fxt_span = undefined;
-        if (!fxc.fxt_path_component_next(self.bytes.ptr, self.bytes.len, &self.index, &component)) return null;
+        var component: fxc.fx_text_span = undefined;
+        if (!fxc.fx_text_path_component_next(self.bytes.ptr, self.bytes.len, &self.index, &component)) return null;
         return .init(native.sub(self.bytes, component));
     }
 
@@ -95,15 +95,15 @@ pub const Error = error{
 /// separators. Returns the slice of `buf` that was written.
 fn pathStatus(status: c_uint) Error!void {
     return switch (status) {
-        fxc.FXT_OK => {},
-        fxc.FXT_ESCAPES_ROOT => error.EscapesRoot,
+        fxc.FX_TEXT_OK => {},
+        fxc.FX_TEXT_ESCAPES_ROOT => error.EscapesRoot,
         else => error.NoSpace,
     };
 }
 
 pub fn joinBuf(buf: []u8, parts: []const []const u8) Error![]u8 {
     var written: usize = 0;
-    for (parts) |part| try pathStatus(fxc.fxt_path_join_part(buf.ptr, buf.len, &written, part.ptr, part.len));
+    for (parts) |part| try pathStatus(fxc.fx_text_path_join_part(buf.ptr, buf.len, &written, part.ptr, part.len));
     return buf[0..written];
 }
 
@@ -125,7 +125,7 @@ pub fn join(allocator: std.mem.Allocator, parts: []const []const u8) ![]u8 {
 /// error rather than a silent no-op, since it usually means a bad asset id.
 pub fn normalizeBuf(buf: []u8, p: []const u8) Error![]u8 {
     var written: usize = undefined;
-    try pathStatus(fxc.fxt_path_normalize(buf.ptr, buf.len, p.ptr, p.len, &written));
+    try pathStatus(fxc.fx_text_path_normalize(buf.ptr, buf.len, p.ptr, p.len, &written));
     return buf[0..written];
 }
 

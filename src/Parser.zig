@@ -117,7 +117,7 @@ pub fn check(self: *const Parser, byte: u8) bool {
 /// True if the input continues with `bytes`, without consuming them.
 pub fn checkSlice(self: *const Parser, bytes: []const u8) bool {
     const r = self.input[self.index..];
-    return fxc.fxt_starts_with(r.ptr, r.len, bytes.ptr, bytes.len);
+    return fxc.fx_text_starts_with(r.ptr, r.len, bytes.ptr, bytes.len);
 }
 
 // -------------------------------------------------------------------------
@@ -151,7 +151,7 @@ pub fn eat(self: *Parser, byte: u8) bool {
 /// Consume the next byte if it appears in `set`, returning which one it was.
 pub fn eatAny(self: *Parser, set: []const u8) ?u8 {
     const c = self.peek() orelse return null;
-    if (!fxc.fxt_contains_byte(set.ptr, set.len, c)) return null;
+    if (!fxc.fx_text_contains_byte(set.ptr, set.len, c)) return null;
     self.index += 1;
     return c;
 }
@@ -164,7 +164,7 @@ pub fn eatSlice(self: *Parser, bytes: []const u8) bool {
 
 pub fn eatSliceIgnoreCase(self: *Parser, bytes: []const u8) bool {
     const r = self.input[self.index..];
-    if (!fxc.fxt_starts_with_ignore_case(r.ptr, r.len, bytes.ptr, bytes.len)) return false;
+    if (!fxc.fx_text_starts_with_ignore_case(r.ptr, r.len, bytes.ptr, bytes.len)) return false;
     self.index += bytes.len;
     return true;
 }
@@ -211,7 +211,7 @@ pub fn takeWhile(self: *Parser, comptime pred: fn (u8) bool) View {
 /// The longest run of bytes drawn from `set`. May be empty.
 pub fn takeWhileAny(self: *Parser, set: []const u8) View {
     const start = self.index;
-    self.index = fxc.fxt_take_while_any(self.input.ptr, self.input.len, self.index, set.ptr, set.len);
+    self.index = fxc.fx_text_take_while_any(self.input.ptr, self.input.len, self.index, set.ptr, set.len);
     return .init(self.input[start..self.index]);
 }
 
@@ -219,7 +219,7 @@ pub fn takeWhileAny(self: *Parser, set: []const u8) View {
 /// such byte exists, consumes the rest of the input.
 pub fn takeUntilAny(self: *Parser, set: []const u8) View {
     const start = self.index;
-    self.index = fxc.fxt_take_until_any(self.input.ptr, self.input.len, self.index, set.ptr, set.len);
+    self.index = fxc.fx_text_take_until_any(self.input.ptr, self.input.len, self.index, set.ptr, set.len);
     return .init(self.input[start..self.index]);
 }
 
@@ -228,7 +228,7 @@ pub fn takeUntilAny(self: *Parser, set: []const u8) View {
 pub fn takeUntilScalar(self: *Parser, byte: u8) View {
     const start = self.index;
     var at: usize = undefined;
-    self.index = if (fxc.fxt_find_scalar_pos(self.input.ptr, self.input.len, self.index, byte, &at)) at else self.input.len;
+    self.index = if (fxc.fx_text_find_scalar_pos(self.input.ptr, self.input.len, self.index, byte, &at)) at else self.input.len;
     return .init(self.input[start..self.index]);
 }
 
@@ -237,7 +237,7 @@ pub fn takeUntilScalar(self: *Parser, byte: u8) View {
 /// does not move.
 pub fn takeUntilSlice(self: *Parser, needle: []const u8) ?View {
     var at: usize = undefined;
-    if (!fxc.fxt_find_pos(self.input.ptr, self.input.len, self.index, needle.ptr, needle.len, &at)) return null;
+    if (!fxc.fx_text_find_pos(self.input.ptr, self.input.len, self.index, needle.ptr, needle.len, &at)) return null;
     const start = self.index;
     self.index = at;
     return .init(self.input[start..at]);
@@ -250,7 +250,7 @@ pub fn takeUntilSlice(self: *Parser, needle: []const u8) ?View {
 /// Skip ASCII whitespace, including newlines. Returns the bytes skipped.
 pub fn skipWhitespace(self: *Parser) usize {
     const start = self.index;
-    self.index = fxc.fxt_skip_whitespace(self.input.ptr, self.input.len, self.index);
+    self.index = fxc.fx_text_skip_whitespace(self.input.ptr, self.input.len, self.index);
     return self.index - start;
 }
 
@@ -272,7 +272,7 @@ pub fn skipAny(self: *Parser, set: []const u8) usize {
 /// cannot start one, in which case the cursor does not move.
 pub fn takeIdentifier(self: *Parser) ?View {
     const start = self.index;
-    if (!fxc.fxt_take_identifier(self.input.ptr, self.input.len, &self.index)) return null;
+    if (!fxc.fx_text_take_identifier(self.input.ptr, self.input.len, &self.index)) return null;
     return .init(self.input[start..self.index]);
 }
 
@@ -293,10 +293,10 @@ pub fn takeLine(self: *Parser) ?View {
 /// Null when the next byte is not `quote` (cursor unmoved); `UnexpectedEnd`
 /// when the closing quote is missing.
 pub fn takeQuoted(self: *Parser, quote: u8) Error!?View {
-    var body: fxc.fxt_span = undefined;
-    return switch (fxc.fxt_take_quoted(self.input.ptr, self.input.len, &self.index, quote, &body)) {
-        fxc.FXT_OK => .init(native.sub(self.input, body)),
-        fxc.FXT_NOT_FOUND => null,
+    var body: fxc.fx_text_span = undefined;
+    return switch (fxc.fx_text_take_quoted(self.input.ptr, self.input.len, &self.index, quote, &body)) {
+        fxc.FX_TEXT_OK => .init(native.sub(self.input, body)),
+        fxc.FX_TEXT_NOT_FOUND => null,
         else => error.UnexpectedEnd,
     };
 }
@@ -349,7 +349,7 @@ pub const Location = struct {
 pub fn locationAt(self: *const Parser, offset: usize) Location {
     var line: usize = undefined;
     var column: usize = undefined;
-    fxc.fxt_location(self.input.ptr, self.input.len, offset, &line, &column);
+    fxc.fx_text_location(self.input.ptr, self.input.len, offset, &line, &column);
     return .{ .offset = offset, .line = line, .column = column };
 }
 
@@ -361,7 +361,7 @@ pub fn location(self: *const Parser) Location {
 /// The whole line the cursor sits on, without its terminator. Useful for
 /// printing a caret under the offending column.
 pub fn currentLine(self: *const Parser) View {
-    return .init(native.sub(self.input, fxc.fxt_current_line(self.input.ptr, self.input.len, self.index)));
+    return .init(native.sub(self.input, fxc.fx_text_current_line(self.input.ptr, self.input.len, self.index)));
 }
 
 // -------------------------------------------------------------------------

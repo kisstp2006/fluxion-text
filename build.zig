@@ -183,7 +183,7 @@ fn cApi(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Opti
     const run = b.addRunArtifact(tool);
     run.addFileArg(translate.getOutput());
     const inlined = run.addOutputFileArg("fluxion_text_c.zig");
-    run.addArgs(&.{ "fxt_measure_each", "fxt_measure_monospace", "fxt_scan_whitespace_long", "fxt_scan_to_whitespace_long", "fxt_scan_ident_long" });
+    run.addArgs(&.{ "fx_text_measure_each", "fx_text_measure_monospace", "fx_text_scan_whitespace_long", "fx_text_scan_to_whitespace_long", "fx_text_scan_ident_long" });
     return b.createModule(.{ .root_source_file = inlined, .target = target, .optimize = optimize });
 }
 

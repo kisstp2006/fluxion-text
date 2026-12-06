@@ -77,36 +77,36 @@ const FloatOptions FLOAT_DEFAULT = { true, true, true };
 alias MeasureFn = fn ushort(void* context, uint codepoint);
 
 <* Every codepoint one wide. *>
-extern fn ushort measure_each(void* context, uint codepoint) @cname("fxt_measure_each");
+extern fn ushort measure_each(void* context, uint codepoint) @cname("fx_text_measure_each");
 <* A terminal's widths: combining marks none, East Asian wide and emoji two. *>
-extern fn ushort measure_monospace(void* context, uint codepoint) @cname("fxt_measure_monospace");
+extern fn ushort measure_monospace(void* context, uint codepoint) @cname("fx_text_measure_monospace");
 
-extern fn uint fxt_abi_version();
-extern fn CInt fxt_utf8_decode(char* s, usz len, uint* cp, CUInt* n);
-extern fn bool fxt_utf8_validate(char* s, usz len);
-extern fn CInt fxt_utf8_count(char* s, usz len, usz* count);
-extern fn usz fxt_utf8_floor_boundary(char* s, usz len, usz index);
-extern fn CInt fxt_utf8_encode(uint cp, char* output, usz capacity, CUInt* len);
-extern fn bool fxt_find_pos(char* h, usz h_len, usz start, char* n, usz n_len, usz* at);
-extern fn bool fxt_find_last(char* h, usz h_len, char* n, usz n_len, usz* at);
-extern fn usz fxt_count(char* h, usz h_len, char* n, usz n_len);
-extern fn Span fxt_trim(char* s, usz len, char* set, usz set_len);
-extern fn bool fxt_eql_ignore_case(char* a, usz a_len, char* b, usz b_len);
-extern fn ulong fxt_wyhash(ulong seed, char* s, usz len);
-extern fn bool fxt_line_next(char* s, usz len, usz* index, Span* line);
-extern fn CInt fxt_scan_int(char* s, usz len, uint bits, bool is_signed, IntOptions o, ulong* value, usz* consumed);
-extern fn CInt fxt_scan_float_text(char* s, usz len, FloatOptions o, usz* consumed);
-extern fn Span fxt_path_basename(char* p, usz len);
-extern fn Span fxt_path_extension(char* p, usz len);
-extern fn Span fxt_path_stem(char* p, usz len);
-extern fn bool fxt_path_has_extension(char* p, usz len, char* ext, usz ext_len);
-extern fn CInt fxt_path_join_part(char* output, usz capacity, usz* written, char* part, usz part_len);
-extern fn CInt fxt_path_normalize(char* output, usz capacity, char* p, usz len, usz* written);
-extern fn bool fxt_glob_match(char* pattern, usz p_len, char* t, usz t_len, GlobOptions o);
-extern fn bool fxt_fuzzy_score(char* needle, usz n_len, char* h, usz h_len, bool case_sensitive, int* score);
-extern fn void fxt_rank_insert(Ranked* output, usz* count, usz capacity, usz index, int score);
-extern fn CInt fxt_edit_distance(char* a, usz a_len, char* b, usz b_len, usz max, usz* distance);
-extern fn bool fxt_wrap_next(char* s, usz len, usz* index, usz width, MeasureFn measure, void* context, bool break_long_words, Span* line);
+extern fn uint fx_text_abi_version();
+extern fn CInt fx_text_utf8_decode(char* s, usz len, uint* cp, CUInt* n);
+extern fn bool fx_text_utf8_validate(char* s, usz len);
+extern fn CInt fx_text_utf8_count(char* s, usz len, usz* count);
+extern fn usz fx_text_utf8_floor_boundary(char* s, usz len, usz index);
+extern fn CInt fx_text_utf8_encode(uint cp, char* output, usz capacity, CUInt* len);
+extern fn bool fx_text_find_pos(char* h, usz h_len, usz start, char* n, usz n_len, usz* at);
+extern fn bool fx_text_find_last(char* h, usz h_len, char* n, usz n_len, usz* at);
+extern fn usz fx_text_count(char* h, usz h_len, char* n, usz n_len);
+extern fn Span fx_text_trim(char* s, usz len, char* set, usz set_len);
+extern fn bool fx_text_eql_ignore_case(char* a, usz a_len, char* b, usz b_len);
+extern fn ulong fx_text_wyhash(ulong seed, char* s, usz len);
+extern fn bool fx_text_line_next(char* s, usz len, usz* index, Span* line);
+extern fn CInt fx_text_scan_int(char* s, usz len, uint bits, bool is_signed, IntOptions o, ulong* value, usz* consumed);
+extern fn CInt fx_text_scan_float_text(char* s, usz len, FloatOptions o, usz* consumed);
+extern fn Span fx_text_path_basename(char* p, usz len);
+extern fn Span fx_text_path_extension(char* p, usz len);
+extern fn Span fx_text_path_stem(char* p, usz len);
+extern fn bool fx_text_path_has_extension(char* p, usz len, char* ext, usz ext_len);
+extern fn CInt fx_text_path_join_part(char* output, usz capacity, usz* written, char* part, usz part_len);
+extern fn CInt fx_text_path_normalize(char* output, usz capacity, char* p, usz len, usz* written);
+extern fn bool fx_text_glob_match(char* pattern, usz p_len, char* t, usz t_len, GlobOptions o);
+extern fn bool fx_text_fuzzy_score(char* needle, usz n_len, char* h, usz h_len, bool case_sensitive, int* score);
+extern fn void fx_text_rank_insert(Ranked* output, usz* count, usz capacity, usz index, int score);
+extern fn CInt fx_text_edit_distance(char* a, usz a_len, char* b, usz b_len, usz max, usz* distance);
+extern fn bool fx_text_wrap_next(char* s, usz len, usz* index, usz width, MeasureFn measure, void* context, bool break_long_words, Span* line);
 
 // ------------------------------------------------------------------ status
 
@@ -130,14 +130,14 @@ excuse
 	NOT_FOUND,
 }
 
-<* The excuses in fxt_status order, from 1. *>
+<* The excuses in fx_text_status order, from 1. *>
 const fault[16] STATUS_FAULTS @local = {
 	INVALID_START_BYTE, TRUNCATED, INVALID_CONTINUATION, OVERLONG_ENCODING, SURROGATE_HALF,
 	CODEPOINT_TOO_LARGE, BUFFER_TOO_SMALL, NO_DIGITS, TRAILING_BYTES, OVERFLOW, INVALID_CHARACTER,
 	NO_SPACE, ESCAPES_ROOT, UNEXPECTED_END, INPUT_TOO_LONG, NOT_FOUND,
 };
 
-<* The excuse for a non-zero fxt_status. *>
+<* The excuse for a non-zero fx_text_status. *>
 fn fault status_fault(CInt status) => status >= 1 && status <= STATUS_FAULTS.len ? STATUS_FAULTS[status - 1] : INVALID_CHARACTER;
 
 macro void? check(CInt status) @local
@@ -145,7 +145,7 @@ macro void? check(CInt status) @local
 	if (status != 0) return status_fault(status)~;
 }
 
-fn uint abi_version() => fxt_abi_version();
+fn uint abi_version() => fx_text_abi_version();
 
 // ------------------------------------------------------------------- UTF-8
 
@@ -154,28 +154,28 @@ fn uint? utf8_decode(String s, usz* length = null)
 {
 	uint cp;
 	CUInt n;
-	check(fxt_utf8_decode(s.ptr, s.len, &cp, &n))!;
+	check(fx_text_utf8_decode(s.ptr, s.len, &cp, &n))!;
 	if (length) *length = n;
 	return cp;
 }
 
-fn bool utf8_validate(String s) => fxt_utf8_validate(s.ptr, s.len);
+fn bool utf8_validate(String s) => fx_text_utf8_validate(s.ptr, s.len);
 
 fn usz? utf8_count(String s)
 {
 	usz n;
-	check(fxt_utf8_count(s.ptr, s.len, &n))!;
+	check(fx_text_utf8_count(s.ptr, s.len, &n))!;
 	return n;
 }
 
 <* The last codepoint boundary at or before index. *>
-fn usz utf8_floor_boundary(String s, usz index) => fxt_utf8_floor_boundary(s.ptr, s.len, index);
+fn usz utf8_floor_boundary(String s, usz index) => fx_text_utf8_floor_boundary(s.ptr, s.len, index);
 
 <* A codepoint into `output`: the bytes it took. *>
 fn usz? utf8_encode(uint cp, char[] output)
 {
 	CUInt n;
-	check(fxt_utf8_encode(cp, output.ptr, output.len, &n))!;
+	check(fx_text_utf8_encode(cp, output.ptr, output.len, &n))!;
 	return n;
 }
 
@@ -184,24 +184,24 @@ fn usz? utf8_encode(uint cp, char[] output)
 fn usz? index_of(String s, String needle, usz start = 0)
 {
 	usz at;
-	return fxt_find_pos(s.ptr, s.len, start, needle.ptr, needle.len, &at) ? at : NOT_FOUND~;
+	return fx_text_find_pos(s.ptr, s.len, start, needle.ptr, needle.len, &at) ? at : NOT_FOUND~;
 }
 
 fn usz? last_index_of(String s, String needle)
 {
 	usz at;
-	return fxt_find_last(s.ptr, s.len, needle.ptr, needle.len, &at) ? at : NOT_FOUND~;
+	return fx_text_find_last(s.ptr, s.len, needle.ptr, needle.len, &at) ? at : NOT_FOUND~;
 }
 
 <* Occurrences that do not overlap. *>
-fn usz count(String s, String needle) => fxt_count(s.ptr, s.len, needle.ptr, needle.len);
+fn usz count(String s, String needle) => fx_text_count(s.ptr, s.len, needle.ptr, needle.len);
 
-fn String trim(String s, String set = " \t\r\n\v\f") => fxt_trim(s.ptr, s.len, set.ptr, set.len).of(s);
+fn String trim(String s, String set = " \t\r\n\v\f") => fx_text_trim(s.ptr, s.len, set.ptr, set.len).of(s);
 
-fn bool eql_ignore_case(String a, String b) => fxt_eql_ignore_case(a.ptr, a.len, b.ptr, b.len);
+fn bool eql_ignore_case(String a, String b) => fx_text_eql_ignore_case(a.ptr, a.len, b.ptr, b.len);
 
 <* Zig's std.hash.Wyhash.hash, bit for bit. *>
-fn ulong hash(String s, ulong seed = 0) => fxt_wyhash(seed, s.ptr, s.len);
+fn ulong hash(String s, ulong seed = 0) => fx_text_wyhash(seed, s.ptr, s.len);
 
 <* The lines of a String, without their "\n" or "\r\n": `while (try line = it.next())`. *>
 struct Lines
@@ -215,7 +215,7 @@ fn Lines lines(String s) => { s, 0 };
 fn String? Lines.next(&self)
 {
 	Span line;
-	return fxt_line_next(self.s.ptr, self.s.len, &self.index, &line) ? line.of(self.s) : NO_MORE_ELEMENT~;
+	return fx_text_line_next(self.s.ptr, self.s.len, &self.index, &line) ? line.of(self.s) : NO_MORE_ELEMENT~;
 }
 
 // ----------------------------------------------------------------- numbers
@@ -225,7 +225,7 @@ fn long? scan_int(String s, uint bits, bool is_signed, IntOptions options = INT_
 {
 	ulong raw;
 	usz used;
-	check(fxt_scan_int(s.ptr, s.len, bits, is_signed, options, &raw, &used))!;
+	check(fx_text_scan_int(s.ptr, s.len, bits, is_signed, options, &raw, &used))!;
 	if (consumed) *consumed = used;
 	return (long)raw;
 }
@@ -234,7 +234,7 @@ fn long? scan_int(String s, uint bits, bool is_signed, IntOptions options = INT_
 fn usz? scan_float_text(String s, FloatOptions options = FLOAT_DEFAULT)
 {
 	usz n;
-	check(fxt_scan_float_text(s.ptr, s.len, options, &n))!;
+	check(fx_text_scan_float_text(s.ptr, s.len, options, &n))!;
 	return n;
 }
 
@@ -258,17 +258,17 @@ fn double? scan_double(String s, FloatOptions options = FLOAT_DEFAULT, usz* cons
 
 // ------------------------------------------------------------------- paths
 
-fn String path_basename(String path) => fxt_path_basename(path.ptr, path.len).of(path);
-fn String path_extension(String path) => fxt_path_extension(path.ptr, path.len).of(path);
-fn String path_stem(String path) => fxt_path_stem(path.ptr, path.len).of(path);
+fn String path_basename(String path) => fx_text_path_basename(path.ptr, path.len).of(path);
+fn String path_extension(String path) => fx_text_path_extension(path.ptr, path.len).of(path);
+fn String path_stem(String path) => fx_text_path_stem(path.ptr, path.len).of(path);
 <* Either case. *>
-fn bool path_has_extension(String path, String extension) => fxt_path_has_extension(path.ptr, path.len, extension.ptr, extension.len);
+fn bool path_has_extension(String path, String extension) => fx_text_path_has_extension(path.ptr, path.len, extension.ptr, extension.len);
 
 <* "." and ".." resolved, separators single '/'s, into `output`. *>
 fn String? path_normalize(char[] output, String path)
 {
 	usz written;
-	check(fxt_path_normalize(output.ptr, output.len, path.ptr, path.len, &written))!;
+	check(fx_text_path_normalize(output.ptr, output.len, path.ptr, path.len, &written))!;
 	return (String)output[:written];
 }
 
@@ -276,7 +276,7 @@ fn String? path_normalize(char[] output, String path)
 fn String? path_join(char[] output, String... parts)
 {
 	usz written;
-	foreach (part : parts) check(fxt_path_join_part(output.ptr, output.len, &written, part.ptr, part.len))!;
+	foreach (part : parts) check(fx_text_path_join_part(output.ptr, output.len, &written, part.ptr, part.len))!;
 	return (String)output[:written];
 }
 
@@ -286,7 +286,7 @@ fn String? path_join(char[] output, String... parts)
 fn bool glob_match(String pattern, String t) => glob_match_with(pattern, t, { true, true, '/' });
 <* * stays in a component; ** is any number of them. *>
 fn bool glob_match_path(String pattern, String t) => glob_match_with(pattern, t, { true, false, '/' });
-fn bool glob_match_with(String pattern, String t, GlobOptions options) => fxt_glob_match(pattern.ptr, pattern.len, t.ptr, t.len, options);
+fn bool glob_match_with(String pattern, String t, GlobOptions options) => fx_text_glob_match(pattern.ptr, pattern.len, t.ptr, t.len, options);
 
 // ------------------------------------------------------------------- fuzzy
 
@@ -294,7 +294,7 @@ fn bool glob_match_with(String pattern, String t, GlobOptions options) => fxt_gl
 fn int? fuzzy_score(String needle, String haystack, bool case_sensitive = false)
 {
 	int score;
-	return fxt_fuzzy_score(needle.ptr, needle.len, haystack.ptr, haystack.len, case_sensitive, &score) ? score : NOT_FOUND~;
+	return fx_text_fuzzy_score(needle.ptr, needle.len, haystack.ptr, haystack.len, case_sensitive, &score) ? score : NOT_FOUND~;
 }
 
 <* The best `output.len` candidates, best first: the part of `output` used. *>
@@ -303,7 +303,7 @@ fn Ranked[] fuzzy_rank(String needle, String[] candidates, Ranked[] output, bool
 	usz n;
 	foreach (i, candidate : candidates)
 	{
-		if (try score = fuzzy_score(needle, candidate, case_sensitive)) fxt_rank_insert(output.ptr, &n, output.len, (usz)i, score);
+		if (try score = fuzzy_score(needle, candidate, case_sensitive)) fx_text_rank_insert(output.ptr, &n, output.len, (usz)i, score);
 	}
 	return output[:n];
 }
@@ -312,7 +312,7 @@ fn Ranked[] fuzzy_rank(String needle, String[] candidates, Ranked[] output, bool
 fn usz? edit_distance(String a, String b, usz max)
 {
 	usz d;
-	check(fxt_edit_distance(a.ptr, a.len, b.ptr, b.len, max, &d))!;
+	check(fx_text_edit_distance(a.ptr, a.len, b.ptr, b.len, max, &d))!;
 	return d;
 }
 
@@ -338,7 +338,7 @@ fn Wrap wrap(String s, usz width, MeasureFn measure = &measure_each, void* conte
 fn String? Wrap.next(&self)
 {
 	Span line;
-	return fxt_wrap_next(self.s.ptr, self.s.len, &self.index, self.width, self.measure, self.context, self.break_long_words, &line)
+	return fx_text_wrap_next(self.s.ptr, self.s.len, &self.index, self.width, self.measure, self.context, self.break_long_words, &line)
 		? line.of(self.s)
 		: NO_MORE_ELEMENT~;
 }

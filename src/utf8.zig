@@ -49,12 +49,12 @@ pub const EncodeError = error{
 /// What a C status means to `decode` and its kin.
 fn decodeStatus(status: c_uint) DecodeError!void {
     return switch (status) {
-        fxc.FXT_OK => {},
-        fxc.FXT_INVALID_START_BYTE => error.InvalidStartByte,
-        fxc.FXT_TRUNCATED => error.Truncated,
-        fxc.FXT_INVALID_CONTINUATION => error.InvalidContinuation,
-        fxc.FXT_OVERLONG_ENCODING => error.OverlongEncoding,
-        fxc.FXT_SURROGATE_HALF => error.SurrogateHalf,
+        fxc.FX_TEXT_OK => {},
+        fxc.FX_TEXT_INVALID_START_BYTE => error.InvalidStartByte,
+        fxc.FX_TEXT_TRUNCATED => error.Truncated,
+        fxc.FX_TEXT_INVALID_CONTINUATION => error.InvalidContinuation,
+        fxc.FX_TEXT_OVERLONG_ENCODING => error.OverlongEncoding,
+        fxc.FX_TEXT_SURROGATE_HALF => error.SurrogateHalf,
         else => error.CodepointTooLarge,
     };
 }
@@ -62,9 +62,9 @@ fn decodeStatus(status: c_uint) DecodeError!void {
 /// What a C status means to `encode` and its kin.
 fn encodeStatus(status: c_uint) EncodeError!void {
     return switch (status) {
-        fxc.FXT_OK => {},
-        fxc.FXT_SURROGATE_HALF => error.SurrogateHalf,
-        fxc.FXT_BUFFER_TOO_SMALL => error.BufferTooSmall,
+        fxc.FX_TEXT_OK => {},
+        fxc.FX_TEXT_SURROGATE_HALF => error.SurrogateHalf,
+        fxc.FX_TEXT_BUFFER_TOO_SMALL => error.BufferTooSmall,
         else => error.CodepointTooLarge,
     };
 }
@@ -76,37 +76,37 @@ pub const Decoded = struct {
 
 /// True if `byte` is a UTF-8 continuation byte (0b10xxxxxx).
 pub fn isContinuation(byte: u8) bool {
-    return fxc.fxt_utf8_is_continuation(byte);
+    return fxc.fx_text_utf8_is_continuation(byte);
 }
 
 /// True if `byte` can begin a UTF-8 sequence.
 pub fn isStartByte(byte: u8) bool {
-    return fxc.fxt_utf8_is_start_byte(byte);
+    return fxc.fx_text_utf8_is_start_byte(byte);
 }
 
 /// Length in bytes of the sequence beginning with `first_byte`.
 pub fn sequenceLength(first_byte: u8) DecodeError!u3 {
-    const n = fxc.fxt_utf8_sequence_length(first_byte);
+    const n = fxc.fx_text_utf8_sequence_length(first_byte);
     if (n == 0) return error.InvalidStartByte;
     return @intCast(n);
 }
 
 /// True if `codepoint` is a UTF-16 surrogate half, which UTF-8 may not encode.
 pub fn isSurrogate(codepoint: u21) bool {
-    return fxc.fxt_utf8_is_surrogate(codepoint);
+    return fxc.fx_text_utf8_is_surrogate(codepoint);
 }
 
 /// Number of bytes `codepoint` needs when encoded.
 pub fn encodedLength(codepoint: u21) EncodeError!u3 {
     var n: c_uint = undefined;
-    try encodeStatus(fxc.fxt_utf8_encoded_length(codepoint, &n));
+    try encodeStatus(fxc.fx_text_utf8_encoded_length(codepoint, &n));
     return @intCast(n);
 }
 
 /// Encode `codepoint` into `out`, returning the number of bytes written.
 pub fn encode(codepoint: u21, out: []u8) EncodeError!u3 {
     var n: c_uint = undefined;
-    try encodeStatus(fxc.fxt_utf8_encode(codepoint, out.ptr, out.len, &n));
+    try encodeStatus(fxc.fx_text_utf8_encode(codepoint, out.ptr, out.len, &n));
     return @intCast(n);
 }
 
@@ -134,7 +134,7 @@ pub fn encodeSequence(codepoint: u21) EncodeError!Sequence {
 pub fn decode(bytes: []const u8) DecodeError!Decoded {
     var codepoint: u32 = undefined;
     var n: c_uint = undefined;
-    try decodeStatus(fxc.fxt_utf8_decode(bytes.ptr, bytes.len, &codepoint, &n));
+    try decodeStatus(fxc.fx_text_utf8_decode(bytes.ptr, bytes.len, &codepoint, &n));
     return .{ .codepoint = @intCast(codepoint), .len = @intCast(n) };
 }
 
@@ -143,44 +143,44 @@ pub fn decode(bytes: []const u8) DecodeError!Decoded {
 pub fn decodeLossy(bytes: []const u8) ?Decoded {
     var codepoint: u32 = undefined;
     var n: c_uint = undefined;
-    if (!fxc.fxt_utf8_decode_lossy(bytes.ptr, bytes.len, &codepoint, &n)) return null;
+    if (!fxc.fx_text_utf8_decode_lossy(bytes.ptr, bytes.len, &codepoint, &n)) return null;
     return .{ .codepoint = @intCast(codepoint), .len = @intCast(n) };
 }
 
 /// True if every byte of `bytes` is part of a well-formed UTF-8 sequence.
 pub fn validate(bytes: []const u8) bool {
-    return fxc.fxt_utf8_validate(bytes.ptr, bytes.len);
+    return fxc.fx_text_utf8_validate(bytes.ptr, bytes.len);
 }
 
 /// Number of codepoints in `bytes`.
 pub fn countCodepoints(bytes: []const u8) DecodeError!usize {
     var n: usize = undefined;
-    try decodeStatus(fxc.fxt_utf8_count(bytes.ptr, bytes.len, &n));
+    try decodeStatus(fxc.fx_text_utf8_count(bytes.ptr, bytes.len, &n));
     return n;
 }
 
 /// True if `index` sits on a codepoint boundary. `bytes.len` counts as one.
 pub fn isBoundary(bytes: []const u8, index: usize) bool {
-    return fxc.fxt_utf8_is_boundary(bytes.ptr, bytes.len, index);
+    return fxc.fx_text_utf8_is_boundary(bytes.ptr, bytes.len, index);
 }
 
 /// The largest boundary at or before `index`. Clamp a byte offset with this
 /// before slicing and you can never split a codepoint in half.
 pub fn floorBoundary(bytes: []const u8, index: usize) usize {
-    return fxc.fxt_utf8_floor_boundary(bytes.ptr, bytes.len, index);
+    return fxc.fx_text_utf8_floor_boundary(bytes.ptr, bytes.len, index);
 }
 
 /// The smallest boundary at or after `index`.
 pub fn ceilBoundary(bytes: []const u8, index: usize) usize {
-    return fxc.fxt_utf8_ceil_boundary(bytes.ptr, bytes.len, index);
+    return fxc.fx_text_utf8_ceil_boundary(bytes.ptr, bytes.len, index);
 }
 
 /// Byte offset of codepoint number `codepoint_index`, or null when the string
 /// holds fewer codepoints than that.
 pub fn byteIndexOfCodepoint(bytes: []const u8, codepoint_index: usize) DecodeError!?usize {
     var at: usize = undefined;
-    const status = fxc.fxt_utf8_byte_index_of_codepoint(bytes.ptr, bytes.len, codepoint_index, &at);
-    if (status == fxc.FXT_NOT_FOUND) return null;
+    const status = fxc.fx_text_utf8_byte_index_of_codepoint(bytes.ptr, bytes.len, codepoint_index, &at);
+    if (status == fxc.FX_TEXT_NOT_FOUND) return null;
     try decodeStatus(status);
     return at;
 }

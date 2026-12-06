@@ -38,7 +38,7 @@ pub const max_distance_len: usize = 255;
 /// An empty needle scores 0, so "nothing typed yet" ranks everything equally.
 pub fn score(needle: []const u8, haystack: []const u8, options: Options) ?i32 {
     var total: i32 = undefined;
-    if (!fxc.fxt_fuzzy_score(needle.ptr, needle.len, haystack.ptr, haystack.len, options.case_sensitive, &total)) return null;
+    if (!fxc.fx_text_fuzzy_score(needle.ptr, needle.len, haystack.ptr, haystack.len, options.case_sensitive, &total)) return null;
     return total;
 }
 
@@ -47,7 +47,7 @@ pub fn matches(needle: []const u8, haystack: []const u8, options: Options) bool 
     return score(needle, haystack, options) != null;
 }
 
-/// The C core's `fxt_ranked`, field for field.
+/// The C core's `fx_text_ranked`, field for field.
 pub const Ranked = extern struct {
     index: usize,
     score: i32,
@@ -68,7 +68,7 @@ pub fn rank(
     var n: usize = 0;
     for (candidates, 0..) |candidate, i| {
         const s = score(needle, candidate, options) orelse continue;
-        fxc.fxt_rank_insert(@ptrCast(out.ptr), &n, out.len, i, s);
+        fxc.fx_text_rank_insert(@ptrCast(out.ptr), &n, out.len, i, s);
     }
     return out[0..n];
 }
@@ -85,9 +85,9 @@ pub const DistanceError = error{InputTooLong};
 /// only cares about near misses, and stopping early keeps the cost down.
 pub fn editDistance(a: []const u8, b: []const u8, max: usize) DistanceError!?usize {
     var distance: usize = undefined;
-    return switch (fxc.fxt_edit_distance(a.ptr, a.len, b.ptr, b.len, max, &distance)) {
-        fxc.FXT_OK => distance,
-        fxc.FXT_NOT_FOUND => null,
+    return switch (fxc.fx_text_edit_distance(a.ptr, a.len, b.ptr, b.len, max, &distance)) {
+        fxc.FX_TEXT_OK => distance,
+        fxc.FX_TEXT_NOT_FOUND => null,
         else => error.InputTooLong,
     };
 }
@@ -108,7 +108,7 @@ pub fn closest(
     var best_index: usize = 0;
     var best_distance: usize = 0;
     for (candidates, 0..) |candidate, i| {
-        if (fxc.fxt_closest_step(needle.ptr, needle.len, candidate.ptr, candidate.len, i, max_edits, &have, &best_index, &best_distance) != fxc.FXT_OK)
+        if (fxc.fx_text_closest_step(needle.ptr, needle.len, candidate.ptr, candidate.len, i, max_edits, &have, &best_index, &best_distance) != fxc.FX_TEXT_OK)
             return error.InputTooLong;
     }
     return if (have) .{ .index = best_index, .distance = best_distance } else null;

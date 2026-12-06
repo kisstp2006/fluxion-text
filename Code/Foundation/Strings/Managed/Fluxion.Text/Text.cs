@@ -65,7 +65,7 @@ public static unsafe class Utf8
         uint cp, n;
         fixed (byte* p = s)
         {
-            var status = (Status)Native.fxt_utf8_decode(p, (nuint)s.Length, &cp, &n);
+            var status = (Status)Native.fx_text_utf8_decode(p, (nuint)s.Length, &cp, &n);
             codepoint = cp;
             length = (int)n;
             return status;
@@ -74,7 +74,7 @@ public static unsafe class Utf8
 
     public static bool Validate(ReadOnlySpan<byte> s)
     {
-        fixed (byte* p = s) return Native.fxt_utf8_validate(p, (nuint)s.Length) != 0;
+        fixed (byte* p = s) return Native.fx_text_utf8_validate(p, (nuint)s.Length) != 0;
     }
 
     public static int CountCodepoints(ReadOnlySpan<byte> s)
@@ -82,7 +82,7 @@ public static unsafe class Utf8
         nuint n;
         fixed (byte* p = s)
         {
-            var status = (Status)Native.fxt_utf8_count(p, (nuint)s.Length, &n);
+            var status = (Status)Native.fx_text_utf8_count(p, (nuint)s.Length, &n);
             if (status != Status.Ok) throw new TextException(status);
         }
         return (int)n;
@@ -91,7 +91,7 @@ public static unsafe class Utf8
     /// <summary>The last codepoint boundary at or before index.</summary>
     public static int FloorBoundary(ReadOnlySpan<byte> s, int index)
     {
-        fixed (byte* p = s) return (int)Native.fxt_utf8_floor_boundary(p, (nuint)s.Length, (nuint)index);
+        fixed (byte* p = s) return (int)Native.fx_text_utf8_floor_boundary(p, (nuint)s.Length, (nuint)index);
     }
 
     public static int Encode(uint codepoint, Span<byte> into)
@@ -99,7 +99,7 @@ public static unsafe class Utf8
         uint n;
         fixed (byte* p = into)
         {
-            var status = (Status)Native.fxt_utf8_encode(codepoint, p, (nuint)into.Length, &n);
+            var status = (Status)Native.fx_text_utf8_encode(codepoint, p, (nuint)into.Length, &n);
             if (status != Status.Ok) throw new TextException(status);
         }
         return (int)n;
@@ -113,7 +113,7 @@ public static unsafe class Bytes
         nuint at;
         fixed (byte* p = s)
         fixed (byte* n = needle)
-            return Native.fxt_find_pos(p, (nuint)s.Length, (nuint)start, n, (nuint)needle.Length, &at) != 0 ? (int)at : -1;
+            return Native.fx_text_find_pos(p, (nuint)s.Length, (nuint)start, n, (nuint)needle.Length, &at) != 0 ? (int)at : -1;
     }
 
     public static int LastIndexOf(ReadOnlySpan<byte> s, ReadOnlySpan<byte> needle)
@@ -121,7 +121,7 @@ public static unsafe class Bytes
         nuint at;
         fixed (byte* p = s)
         fixed (byte* n = needle)
-            return Native.fxt_find_last(p, (nuint)s.Length, n, (nuint)needle.Length, &at) != 0 ? (int)at : -1;
+            return Native.fx_text_find_last(p, (nuint)s.Length, n, (nuint)needle.Length, &at) != 0 ? (int)at : -1;
     }
 
     /// <summary>Occurrences that do not overlap.</summary>
@@ -129,7 +129,7 @@ public static unsafe class Bytes
     {
         fixed (byte* p = s)
         fixed (byte* n = needle)
-            return (int)Native.fxt_count(p, (nuint)s.Length, n, (nuint)needle.Length);
+            return (int)Native.fx_text_count(p, (nuint)s.Length, n, (nuint)needle.Length);
     }
 
     public static ReadOnlySpan<byte> Trim(ReadOnlySpan<byte> s) => Trim(s, " \t\r\n\v\f"u8);
@@ -139,7 +139,7 @@ public static unsafe class Bytes
         Span r;
         fixed (byte* p = s)
         fixed (byte* t = set)
-            r = Native.fxt_trim(p, (nuint)s.Length, t, (nuint)set.Length);
+            r = Native.fx_text_trim(p, (nuint)s.Length, t, (nuint)set.Length);
         return r.Of(s);
     }
 
@@ -147,13 +147,13 @@ public static unsafe class Bytes
     {
         fixed (byte* pa = a)
         fixed (byte* pb = b)
-            return Native.fxt_eql_ignore_case(pa, (nuint)a.Length, pb, (nuint)b.Length) != 0;
+            return Native.fx_text_eql_ignore_case(pa, (nuint)a.Length, pb, (nuint)b.Length) != 0;
     }
 
     /// <summary>Zig's std.hash.Wyhash.hash, bit for bit.</summary>
     public static ulong Hash(ReadOnlySpan<byte> s, ulong seed = 0)
     {
-        fixed (byte* p = s) return Native.fxt_wyhash(seed, p, (nuint)s.Length);
+        fixed (byte* p = s) return Native.fx_text_wyhash(seed, p, (nuint)s.Length);
     }
 
     /// <summary>The lines, without their "\n" or "\r\n".</summary>
@@ -163,7 +163,7 @@ public static unsafe class Bytes
         nuint index = 0;
         Span line;
         fixed (byte* p = s)
-            while (Native.fxt_line_next(p, (nuint)s.Length, &index, &line) != 0)
+            while (Native.fx_text_line_next(p, (nuint)s.Length, &index, &line) != 0)
                 lines.Add(new Range((int)line.Start, (int)(line.Start + line.Len)));
         return lines;
     }
@@ -178,7 +178,7 @@ public static unsafe class Number
         nuint used;
         fixed (byte* p = s)
         {
-            var status = (Status)Native.fxt_scan_int(p, (nuint)s.Length, (uint)bits, signed ? (byte)1 : (byte)0, options, &raw, &used);
+            var status = (Status)Native.fx_text_scan_int(p, (nuint)s.Length, (uint)bits, signed ? (byte)1 : (byte)0, options, &raw, &used);
             value = (long)raw;
             consumed = (int)used;
             return status;
@@ -190,7 +190,7 @@ public static unsafe class Number
     {
         nuint used;
         Status status;
-        fixed (byte* p = s) status = (Status)Native.fxt_scan_float_text(p, (nuint)s.Length, options, &used);
+        fixed (byte* p = s) status = (Status)Native.fx_text_scan_float_text(p, (nuint)s.Length, options, &used);
         consumed = (int)used;
         value = 0;
         if (status != Status.Ok) return status;
@@ -205,21 +205,21 @@ public static unsafe class Paths
     public static ReadOnlySpan<byte> Basename(ReadOnlySpan<byte> path)
     {
         Span r;
-        fixed (byte* p = path) r = Native.fxt_path_basename(p, (nuint)path.Length);
+        fixed (byte* p = path) r = Native.fx_text_path_basename(p, (nuint)path.Length);
         return r.Of(path);
     }
 
     public static ReadOnlySpan<byte> Extension(ReadOnlySpan<byte> path)
     {
         Span r;
-        fixed (byte* p = path) r = Native.fxt_path_extension(p, (nuint)path.Length);
+        fixed (byte* p = path) r = Native.fx_text_path_extension(p, (nuint)path.Length);
         return r.Of(path);
     }
 
     public static ReadOnlySpan<byte> Stem(ReadOnlySpan<byte> path)
     {
         Span r;
-        fixed (byte* p = path) r = Native.fxt_path_stem(p, (nuint)path.Length);
+        fixed (byte* p = path) r = Native.fx_text_path_stem(p, (nuint)path.Length);
         return r.Of(path);
     }
 
@@ -227,7 +227,7 @@ public static unsafe class Paths
     {
         fixed (byte* p = path)
         fixed (byte* e = extension)
-            return Native.fxt_path_has_extension(p, (nuint)path.Length, e, (nuint)extension.Length) != 0;
+            return Native.fx_text_path_has_extension(p, (nuint)path.Length, e, (nuint)extension.Length) != 0;
     }
 
     /// <summary>"." and ".." resolved, separators single '/'s.</summary>
@@ -238,7 +238,7 @@ public static unsafe class Paths
         fixed (byte* o = buffer)
         fixed (byte* p = path)
         {
-            var status = (Status)Native.fxt_path_normalize(o, (nuint)buffer.Length, p, (nuint)path.Length, &written);
+            var status = (Status)Native.fx_text_path_normalize(o, (nuint)buffer.Length, p, (nuint)path.Length, &written);
             if (status != Status.Ok) throw new TextException(status);
         }
         return buffer[..(int)written];
@@ -252,7 +252,7 @@ public static unsafe class Paths
             foreach (var part in parts)
                 fixed (byte* p = part)
                 {
-                    var status = (Status)Native.fxt_path_join_part(o, (nuint)buffer.Length, &written, p, (nuint)part.Length);
+                    var status = (Status)Native.fx_text_path_join_part(o, (nuint)buffer.Length, &written, p, (nuint)part.Length);
                     if (status != Status.Ok) throw new TextException(status);
                 }
         return buffer[..(int)written];
@@ -273,7 +273,7 @@ public static unsafe class Glob
     {
         fixed (byte* p = pattern)
         fixed (byte* t = text)
-            return Native.fxt_glob_match(p, (nuint)pattern.Length, t, (nuint)text.Length, options) != 0;
+            return Native.fx_text_glob_match(p, (nuint)pattern.Length, t, (nuint)text.Length, options) != 0;
     }
 }
 
@@ -285,7 +285,7 @@ public static unsafe class Fuzzy
         int score;
         fixed (byte* n = needle)
         fixed (byte* h = haystack)
-            return Native.fxt_fuzzy_score(n, (nuint)needle.Length, h, (nuint)haystack.Length, caseSensitive ? (byte)1 : (byte)0, &score) != 0
+            return Native.fx_text_fuzzy_score(n, (nuint)needle.Length, h, (nuint)haystack.Length, caseSensitive ? (byte)1 : (byte)0, &score) != 0
                 ? score : null;
     }
 
@@ -298,7 +298,7 @@ public static unsafe class Fuzzy
             for (var i = 0; i < candidates.Count; i++)
             {
                 if (Score(needle, candidates[i], caseSensitive) is not int s) continue;
-                Native.fxt_rank_insert(r, &count, (nuint)limit, (nuint)i, s);
+                Native.fx_text_rank_insert(r, &count, (nuint)limit, (nuint)i, s);
             }
         return ranked[..(int)count];
     }
@@ -310,7 +310,7 @@ public static unsafe class Fuzzy
         fixed (byte* pa = a)
         fixed (byte* pb = b)
         {
-            var status = (Status)Native.fxt_edit_distance(pa, (nuint)a.Length, pb, (nuint)b.Length, (nuint)max, &d);
+            var status = (Status)Native.fx_text_edit_distance(pa, (nuint)a.Length, pb, (nuint)b.Length, (nuint)max, &d);
             if (status == Status.NotFound) return null;
             if (status != Status.Ok) throw new TextException(status);
         }
@@ -324,12 +324,12 @@ public static unsafe class Wrap
     public static List<Range> Lines(ReadOnlySpan<byte> text, int width, bool monospace = false, bool breakLongWords = true)
     {
         var lib = NativeLibrary.Load(Native.Library, typeof(Native).Assembly, null);
-        var measure = (delegate* unmanaged[Cdecl]<void*, uint, ushort>)NativeLibrary.GetExport(lib, monospace ? "fxt_measure_monospace" : "fxt_measure_each");
+        var measure = (delegate* unmanaged[Cdecl]<void*, uint, ushort>)NativeLibrary.GetExport(lib, monospace ? "fx_text_measure_monospace" : "fx_text_measure_each");
         var lines = new List<Range>();
         nuint index = 0;
         Span line;
         fixed (byte* p = text)
-            while (Native.fxt_wrap_next(p, (nuint)text.Length, &index, (nuint)width, measure, null, breakLongWords ? (byte)1 : (byte)0, &line) != 0)
+            while (Native.fx_text_wrap_next(p, (nuint)text.Length, &index, (nuint)width, measure, null, breakLongWords ? (byte)1 : (byte)0, &line) != 0)
                 lines.Add(new Range((int)line.Start, (int)(line.Start + line.Len)));
         return lines;
     }
@@ -342,7 +342,7 @@ public static class FluxionText
     /// <summary>Throws when the loaded library is not the one this binding was made for.</summary>
     public static void CheckLibrary()
     {
-        if (Native.fxt_abi_version() != AbiVersion)
+        if (Native.fx_text_abi_version() != AbiVersion)
             throw new BadImageFormatException("The fluxion_text library does not match Fluxion.Text.");
     }
 }

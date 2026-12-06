@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CC0-1.0
 
 //! Makes the translation of Code/Foundation/Strings/fluxion_text.h inline: every
-//! `pub fn fxt_...(...) callconv(.c)` becomes `pub inline fn fxt_...(...)`,
+//! `pub fn fx_text_...(...) callconv(.c)` becomes `pub inline fn fx_text_...(...)`,
 //! so each call is the loop itself wherever it is made, as std.mem's are. A
 //! translated function is an ordinary one, and LLVM leaves the bigger ones
 //! as calls that hand back a span through memory: a trim at every line cost
@@ -26,7 +26,7 @@ pub fn main(init: std.process.Init) !void {
     while (lines.next()) |line| {
         if (!first) try out.append(gpa, '\n');
         first = false;
-        const prefix = "pub fn fxt_";
+        const prefix = "pub fn fx_text_";
         const cc = " callconv(.c)";
         if (std.mem.startsWith(u8, line, prefix)) {
             const name_end = std.mem.findScalar(u8, line, '(') orelse line.len;

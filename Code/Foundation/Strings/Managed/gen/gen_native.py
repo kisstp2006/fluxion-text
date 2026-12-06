@@ -12,10 +12,10 @@ src = open(header, encoding="utf-8").read()
 SCALAR = {
     "uint8_t": "byte", "size_t": "nuint", "bool": "byte", "uint32_t": "uint", "unsigned": "uint",
     "int": "int", "int32_t": "int", "uint64_t": "ulong", "uint16_t": "ushort", "void": "void",
-    "fxt_status": "uint", "fxt_delimiter": "uint",
-    "fxt_span": "Span", "fxt_ranked": "Ranked", "fxt_int_options": "IntOptions",
-    "fxt_float_options": "FloatOptions", "fxt_glob_options": "GlobOptions", "fxt_uwide": "UInt128", "fxt_swide": "Int128",
-    "fxt_measure_fn": "delegate* unmanaged[Cdecl]<void*, uint, ushort>",
+    "fx_text_status": "uint", "fx_text_delimiter": "uint",
+    "fx_text_span": "Span", "fx_text_ranked": "Ranked", "fx_text_int_options": "IntOptions",
+    "fx_text_float_options": "FloatOptions", "fx_text_glob_options": "GlobOptions", "fx_text_uwide": "UInt128", "fx_text_swide": "Int128",
+    "fx_text_measure_fn": "delegate* unmanaged[Cdecl]<void*, uint, ushort>",
 }
 
 
@@ -54,7 +54,7 @@ lines = [
 ]
 count = 0
 seen = set()
-for m in re.finditer(r"^FX_TEXT_API ([\w ]+?\**) (fxt_\w+)\((.*?)\)\s*(?:\{|FXT_SCAN_INT_BODY)", src, re.M | re.S):
+for m in re.finditer(r"^FX_TEXT_API ([\w ]+?\**) (fx_text_\w+)\((.*?)\)\s*(?:\{|FX_TEXT_SCAN_INT_BODY)", src, re.M | re.S):
     ret, name, params = m.group(1), m.group(2), " ".join(m.group(3).split())
     if name in seen:
         # Defined once per branch of an #if: one P/Invoke.
@@ -64,7 +64,7 @@ for m in re.finditer(r"^FX_TEXT_API ([\w ]+?\**) (fxt_\w+)\((.*?)\)\s*(?:\{|FXT_
         ps = [] if params.strip() in ("", "void") else [param(p) for p in params.split(",")]
         cs_type(ret)
     except KeyError:
-        # The vector helpers (fxt_v16 and kin) are the core's own business.
+        # The vector helpers (fx_text_v16 and kin) are the core's own business.
         continue
     lines += [
         f'    [LibraryImport(Library, EntryPoint = "{name}")]',

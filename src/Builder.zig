@@ -171,10 +171,10 @@ pub fn remove(self: *Builder, start: usize, end: usize) void {
 pub fn replaceAll(self: *Builder, needle: []const u8, replacement: []const u8) Allocator.Error!usize {
     if (needle.len == 0) return 0;
     const bytes = self.list.items;
-    const n = fxc.fxt_count(bytes.ptr, bytes.len, needle.ptr, needle.len);
+    const n = fxc.fx_text_count(bytes.ptr, bytes.len, needle.ptr, needle.len);
     if (n == 0) return 0;
-    const out = try self.allocator.alloc(u8, fxc.fxt_replacement_size(bytes.ptr, bytes.len, needle.ptr, needle.len, replacement.len));
-    _ = fxc.fxt_replace(bytes.ptr, bytes.len, needle.ptr, needle.len, replacement.ptr, replacement.len, out.ptr);
+    const out = try self.allocator.alloc(u8, fxc.fx_text_replacement_size(bytes.ptr, bytes.len, needle.ptr, needle.len, replacement.len));
+    _ = fxc.fx_text_replace(bytes.ptr, bytes.len, needle.ptr, needle.len, replacement.ptr, replacement.len, out.ptr);
     self.list.deinit(self.allocator);
     self.list = .fromOwnedSlice(out);
     return n;
@@ -192,7 +192,7 @@ pub fn pop(self: *Builder) ?u8 {
 /// Strip trailing bytes that appear in `set`.
 pub fn trimEnd(self: *Builder, set: []const u8) void {
     const bytes = self.list.items;
-    self.list.shrinkRetainingCapacity(fxc.fxt_trim_end(bytes.ptr, bytes.len, set.ptr, set.len).len);
+    self.list.shrinkRetainingCapacity(fxc.fx_text_trim_end(bytes.ptr, bytes.len, set.ptr, set.len).len);
 }
 
 /// Reset the length to zero but keep the allocation for reuse.

@@ -30,10 +30,10 @@ pub const ParseError = error{
 
 fn parseStatus(status: c_uint) ParseError!void {
     return switch (status) {
-        fxc.FXT_OK => {},
-        fxc.FXT_NO_DIGITS => error.NoDigits,
-        fxc.FXT_OVERFLOW => error.Overflow,
-        fxc.FXT_TRAILING_BYTES => error.TrailingBytes,
+        fxc.FX_TEXT_OK => {},
+        fxc.FX_TEXT_NO_DIGITS => error.NoDigits,
+        fxc.FX_TEXT_OVERFLOW => error.Overflow,
+        fxc.FX_TEXT_TRAILING_BYTES => error.TrailingBytes,
         else => error.InvalidCharacter,
     };
 }
@@ -79,7 +79,7 @@ pub fn Scanned(comptime T: type) type {
 
 /// Numeric value of an ASCII digit in any base up to 36, or null.
 pub fn digitValue(c: u8) ?u8 {
-    const v = fxc.fxt_digit_value(c);
+    const v = fxc.fx_text_digit_value(c);
     return if (v < 0) null else @intCast(v);
 }
 
@@ -94,8 +94,8 @@ pub fn digitValue(c: u8) ?u8 {
 /// scanner usable on inputs like `0xZ` where `0` really is the number.
 pub fn scanInt(comptime T: type, bytes: []const u8, options: IntOptions) ParseError!Scanned(T) {
     const info = @typeInfo(T).int;
-    if (info.bits > fxc.FXT_WIDE_BITS) @compileError("fluxion-text: scanInt reads integers of up to 128 bits, and " ++ @typeName(T) ++ " is wider");
-    const c_options: fxc.fxt_int_options = .{
+    if (info.bits > fxc.FX_TEXT_WIDE_BITS) @compileError("fluxion-text: scanInt reads integers of up to 128 bits, and " ++ @typeName(T) ++ " is wider");
+    const c_options: fxc.fx_text_int_options = .{
         .base = if (options.base) |b| b.radix() else 0,
         .allow_sign = options.allow_sign,
         .allow_underscores = options.allow_underscores,
@@ -105,13 +105,13 @@ pub fn scanInt(comptime T: type, bytes: []const u8, options: IntOptions) ParseEr
     // Up to 64 bits in 64-bit arithmetic; only a wider type pays for 128.
     if (info.bits <= 64) {
         var raw: u64 = undefined;
-        try parseStatus(fxc.fxt_scan_int(bytes.ptr, bytes.len, info.bits, signed, c_options, &raw, &len));
+        try parseStatus(fxc.fx_text_scan_int(bytes.ptr, bytes.len, info.bits, signed, c_options, &raw, &len));
         const value: T = if (signed) @intCast(@as(i64, @bitCast(raw))) else @intCast(raw);
         return .{ .value = value, .len = len };
     }
-    var raw: fxc.fxt_uwide = undefined;
-    try parseStatus(fxc.fxt_scan_int_wide(bytes.ptr, bytes.len, info.bits, signed, c_options, &raw, &len));
-    const Wide = @Int(if (signed) .signed else .unsigned, fxc.FXT_WIDE_BITS);
+    var raw: fxc.fx_text_uwide = undefined;
+    try parseStatus(fxc.fx_text_scan_int_wide(bytes.ptr, bytes.len, info.bits, signed, c_options, &raw, &len));
+    const Wide = @Int(if (signed) .signed else .unsigned, fxc.FX_TEXT_WIDE_BITS);
     const value: T = @intCast(@as(Wide, @bitCast(raw)));
     return .{ .value = value, .len = len };
 }
@@ -141,7 +141,7 @@ pub const FloatOptions = struct {
 /// not scanned.
 pub fn scanFloat(comptime T: type, bytes: []const u8, options: FloatOptions) ParseError!Scanned(T) {
     var len: usize = undefined;
-    try parseStatus(fxc.fxt_scan_float_text(bytes.ptr, bytes.len, .{
+    try parseStatus(fxc.fx_text_scan_float_text(bytes.ptr, bytes.len, .{
         .allow_sign = options.allow_sign,
         .allow_underscores = options.allow_underscores,
         .allow_special = options.allow_special,
@@ -167,7 +167,7 @@ pub fn parseFloat(comptime T: type, bytes: []const u8, options: FloatOptions) Pa
 pub fn scanBool(bytes: []const u8) ?Scanned(bool) {
     var value: bool = undefined;
     var len: usize = undefined;
-    if (!fxc.fxt_scan_bool(bytes.ptr, bytes.len, &value, &len)) return null;
+    if (!fxc.fx_text_scan_bool(bytes.ptr, bytes.len, &value, &len)) return null;
     return .{ .value = value, .len = len };
 }
 

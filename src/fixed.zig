@@ -171,29 +171,29 @@ pub fn Fixed(comptime capacity_bytes: usize) type {
         pub fn eql(self: *const Self, other: *const Self) bool {
             const a = self.slice();
             const b = other.slice();
-            return fxc.fxt_eql(a.ptr, a.len, b.ptr, b.len);
+            return fxc.fx_text_eql(a.ptr, a.len, b.ptr, b.len);
         }
 
         pub fn eqlBytes(self: *const Self, other: []const u8) bool {
             const a = self.slice();
-            return fxc.fxt_eql(a.ptr, a.len, other.ptr, other.len);
+            return fxc.fx_text_eql(a.ptr, a.len, other.ptr, other.len);
         }
 
         pub fn order(self: *const Self, other: *const Self) std.math.Order {
             const a = self.slice();
             const b = other.slice();
-            return native.order(fxc.fxt_order(a.ptr, a.len, b.ptr, b.len));
+            return native.order(fxc.fx_text_order(a.ptr, a.len, b.ptr, b.len));
         }
 
         pub fn lessThan(self: *const Self, other: *const Self) bool {
             const a = self.slice();
             const b = other.slice();
-            return fxc.fxt_order(a.ptr, a.len, b.ptr, b.len) < 0;
+            return fxc.fx_text_order(a.ptr, a.len, b.ptr, b.len) < 0;
         }
 
         pub fn hash(self: *const Self) u64 {
             const a = self.slice();
-            return fxc.fxt_wyhash(0, a.ptr, a.len);
+            return fxc.fx_text_wyhash(0, a.ptr, a.len);
         }
 
         /// Print with `{f}`.

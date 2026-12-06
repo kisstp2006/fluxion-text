@@ -38,7 +38,7 @@ pub fn matchPath(pattern: []const u8, text: []const u8) bool {
 }
 
 pub fn matchOptions(pattern: []const u8, text: []const u8, options: Options) bool {
-    return fxc.fxt_glob_match(pattern.ptr, pattern.len, text.ptr, text.len, .{
+    return fxc.fx_text_glob_match(pattern.ptr, pattern.len, text.ptr, text.len, .{
         .case_sensitive = options.case_sensitive,
         .cross_separator = options.cross_separator,
         .separator = options.separator,

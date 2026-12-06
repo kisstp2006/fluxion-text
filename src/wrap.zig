@@ -24,7 +24,7 @@ pub const Measure = *const fn (codepoint: u21) u16;
 
 /// Every codepoint counts as one, so `width` means "characters per line".
 pub fn each(codepoint: u21) u16 {
-    return fxc.fxt_measure_each(null, codepoint);
+    return fxc.fx_text_measure_each(null, codepoint);
 }
 
 /// Terminal-style widths: zero for combining marks, two for the East Asian
@@ -33,20 +33,20 @@ pub fn each(codepoint: u21) u16 {
 /// This covers the ranges that matter in practice rather than the whole of
 /// Unicode's East Asian Width table; if you need exactness, supply your own.
 pub fn monospace(codepoint: u21) u16 {
-    return fxc.fxt_measure_monospace(null, codepoint);
+    return fxc.fx_text_measure_monospace(null, codepoint);
 }
 
 /// A `Measure` as the C core takes one: `each` and `monospace` are its own
 /// functions; any other goes through `trampoline`, the Zig function's
 /// address carried as the context.
 const Measurer = struct {
-    function: fxc.fxt_measure_fn,
+    function: fxc.fx_text_measure_fn,
     context: ?*anyopaque,
 };
 
 fn measurer(measure: Measure) Measurer {
-    if (measure == &each) return .{ .function = &fxc.fxt_measure_each, .context = null };
-    if (measure == &monospace) return .{ .function = &fxc.fxt_measure_monospace, .context = null };
+    if (measure == &each) return .{ .function = &fxc.fx_text_measure_each, .context = null };
+    if (measure == &monospace) return .{ .function = &fxc.fx_text_measure_monospace, .context = null };
     return .{ .function = &trampoline, .context = @ptrFromInt(@intFromPtr(measure)) };
 }
 
@@ -67,7 +67,7 @@ pub const Options = struct {
 /// Total width of `text`, by the same measure used for wrapping.
 pub fn measureText(text: []const u8, measure: Measure) usize {
     const m = measurer(measure);
-    return fxc.fxt_measure_text(text.ptr, text.len, m.function, m.context);
+    return fxc.fx_text_measure_text(text.ptr, text.len, m.function, m.context);
 }
 
 /// Yields one line at a time, as a view into the original text.
@@ -81,9 +81,9 @@ pub const Iterator = struct {
     options: Options,
 
     pub fn next(self: *Iterator) ?View {
-        var line: fxc.fxt_span = undefined;
+        var line: fxc.fx_text_span = undefined;
         const m = measurer(self.options.measure);
-        if (!fxc.fxt_wrap_next(self.text.ptr, self.text.len, &self.index, self.options.width, m.function, m.context, self.options.break_long_words, &line)) return null;
+        if (!fxc.fx_text_wrap_next(self.text.ptr, self.text.len, &self.index, self.options.width, m.function, m.context, self.options.break_long_words, &line)) return null;
         return .init(native.sub(self.text, line));
     }
 
