@@ -41,16 +41,14 @@ extern "C" {
  * unit (Implementation/fluxion_text.c, compiled with FX_TEXT_BUILD), which
  * defines each once more as a symbol: exported when the library is a
  * shared one (FX_TEXT_SHARED as well). */
-#if defined(FX_TEXT_BUILD)
-#  if defined(_WIN32) && defined(FX_TEXT_SHARED)
-#    define FX_TEXT_API __declspec(dllexport)
-#  elif defined(FX_TEXT_SHARED) && defined(__GNUC__)
-#    define FX_TEXT_API __attribute__((visibility("default")))
-#  else
-#    define FX_TEXT_API
-#  endif
+#include "fluxion_basics.h"
+
+#if !defined(FX_TEXT_BUILD)
+# define FX_TEXT_API static inline
+#elif defined(FX_TEXT_SHARED)
+# define FX_TEXT_API FX_EXPORT
 #else
-#  define FX_TEXT_API static inline
+# define FX_TEXT_API
 #endif
 
 typedef enum fxt_status {
