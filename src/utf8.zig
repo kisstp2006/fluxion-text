@@ -204,8 +204,22 @@ pub const Iterator = struct {
         return .{ .bytes = bytes, .index = 0 };
     }
 
+    // Each step takes an ASCII byte as it is, before the decode and the
+    // mapping of its status that a byte below 0x80 cannot fail: the same
+    // codepoint and length the decode gives it. The rest is a function of
+    // its own, so what is left here is small enough to inline into a loop.
+
     pub fn next(self: *Iterator) DecodeError!?Decoded {
         if (self.index >= self.bytes.len) return null;
+        const b = self.bytes[self.index];
+        if (b < 0x80) {
+            self.index += 1;
+            return .{ .codepoint = b, .len = 1 };
+        }
+        return try self.nextSequence();
+    }
+
+    fn nextSequence(self: *Iterator) DecodeError!Decoded {
         const d = try decode(self.bytes[self.index..]);
         self.index += d.len;
         return d;
@@ -213,6 +227,15 @@ pub const Iterator = struct {
 
     pub fn nextLossy(self: *Iterator) ?Decoded {
         if (self.index >= self.bytes.len) return null;
+        const b = self.bytes[self.index];
+        if (b < 0x80) {
+            self.index += 1;
+            return .{ .codepoint = b, .len = 1 };
+        }
+        return self.nextSequenceLossy();
+    }
+
+    fn nextSequenceLossy(self: *Iterator) Decoded {
         const d = decodeLossy(self.bytes[self.index..]).?;
         self.index += d.len;
         return d;
@@ -221,6 +244,8 @@ pub const Iterator = struct {
     /// Look at the next codepoint without consuming it.
     pub fn peek(self: *const Iterator) DecodeError!?Decoded {
         if (self.index >= self.bytes.len) return null;
+        const b = self.bytes[self.index];
+        if (b < 0x80) return .{ .codepoint = b, .len = 1 };
         return try decode(self.bytes[self.index..]);
     }
 

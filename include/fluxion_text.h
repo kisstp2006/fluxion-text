@@ -673,6 +673,12 @@ FXT_DEF fxt_status fxt_utf8_encode(uint32_t cp, uint8_t *out, size_t capacity, u
  * order: so the same error for the same bytes. */
 FXT_DEF fxt_status fxt_utf8_decode(const uint8_t *s, size_t len, uint32_t *cp, unsigned *n_out) {
     if (len == 0) return FXT_TRUNCATED;
+    /* ASCII, the common case, before any of the checks it cannot fail. */
+    if (s[0] < 0x80) {
+        *cp = s[0];
+        *n_out = 1;
+        return FXT_OK;
+    }
     unsigned n = fxt_utf8_sequence_length(s[0]);
     if (n == 0) return FXT_INVALID_START_BYTE;
     if (len < n) return FXT_TRUNCATED;
@@ -713,46 +719,92 @@ FXT_DEF fxt_status fxt_utf8_decode(const uint8_t *s, size_t len, uint32_t *cp, u
 /* A bad sequence is U+FFFD and one byte; false only for no bytes at all. */
 FXT_DEF bool fxt_utf8_decode_lossy(const uint8_t *s, size_t len, uint32_t *cp, unsigned *n) {
     if (len == 0) return false;
+    if (s[0] < 0x80) {
+        *cp = s[0];
+        *n = 1;
+        return true;
+    }
     if (fxt_utf8_decode(s, len, cp, n) != FXT_OK) {
         *cp = FXT_REPLACEMENT;
         *n = 1;
     }
     return true;
 }
+/* The first index from i whose byte is not ASCII, len when there is none:
+ * a block of sixteen, then thirty-two bytes a step while all of them are,
+ * then the place in the block from its mask, so a run of ASCII costs a
+ * load or two and not a test per byte. */
+FXT_DEF size_t fxt_utf8_ascii_end(const uint8_t *s, size_t len, size_t i) {
+#if defined(FXT_VECTORS)
+    fxt_v16 high = FXT_SPLAT16(0x80);
+    /* Most runs between other scripts are a word or two: one block first. */
+    if (i + 16 <= len) {
+        unsigned k = fxt_mask_first(fxt_load16(s + i) & high);
+        if (k < 16) return i + k;
+        i += 16;
+    }
+    for (; i + 32 <= len; i += 32)
+        if (fxt_block_has_high(s + i) || fxt_block_has_high(s + i + 16)) break;
+    for (; i + 16 <= len; i += 16) {
+        unsigned k = fxt_mask_first(fxt_load16(s + i) & high);
+        if (k < 16) return i + k;
+    }
+#endif
+    for (; i + 8 <= len; i += 8) {
+        uint64_t h = fxt_load64(s + i) & FXT_HIGHS;
+        if (h) return i + (fxt_ctz64(h) >> 3);
+    }
+    while (i < len && s[i] < 0x80) i++;
+    return i;
+}
+/* The length of the well-formed sequence of two to four bytes s starts
+ * with, 0 when it starts none: Unicode's table 3-7, which is exactly what
+ * fxt_utf8_decode accepts (no overlong form, no surrogate, nothing past
+ * U+10FFFF), as ranges on the second byte instead of a decode. */
+FXT_DEF unsigned fxt_utf8_valid_multibyte(const uint8_t *s, size_t len) {
+    uint8_t b0 = s[0];
+    if (b0 < 0xC2) return 0;
+    if (b0 < 0xE0) return len >= 2 && fxt_utf8_is_continuation(s[1]) ? 2u : 0u;
+    if (b0 < 0xF0) {
+        if (len < 3) return 0;
+        uint8_t lo = b0 == 0xE0 ? 0xA0 : 0x80, hi = b0 == 0xED ? 0x9F : 0xBF;
+        return s[1] >= lo && s[1] <= hi && fxt_utf8_is_continuation(s[2]) ? 3u : 0u;
+    }
+    if (b0 < 0xF5) {
+        if (len < 4) return 0;
+        uint8_t lo = b0 == 0xF0 ? 0x90 : 0x80, hi = b0 == 0xF4 ? 0x8F : 0xBF;
+        return s[1] >= lo && s[1] <= hi && fxt_utf8_is_continuation(s[2]) && fxt_utf8_is_continuation(s[3]) ? 4u : 0u;
+    }
+    return 0;
+}
 FXT_DEF bool fxt_utf8_validate(const uint8_t *s, size_t len) {
     size_t i = 0;
-    uint32_t cp;
-    unsigned n;
     while (i < len) {
-        /* ASCII eight bytes at a time. */
-        if (i + 32 <= len && !fxt_block_has_high(s + i) && !fxt_block_has_high(s + i + 16)) {
-            i += 32;
-            continue;
-        }
-        if (i + 16 <= len && !fxt_block_has_high(s + i)) {
-            i += 16;
-            continue;
-        }
-        if (i + 8 <= len && (fxt_load64(s + i) & FXT_HIGHS) == 0) {
-            i += 8;
-            continue;
-        }
         if (s[i] < 0x80) {
-            i++;
+            i = fxt_utf8_ascii_end(s, len, i + 1);
             continue;
         }
-        if (fxt_utf8_decode(s + i, len - i, &cp, &n) != FXT_OK) return false;
+        unsigned n = fxt_utf8_valid_multibyte(s + i, len - i);
+        if (n == 0) return false;
         i += n;
     }
     return true;
 }
+/* Runs of ASCII a block at a time; anything else checked as validate
+ * checks it, and decoded only to name what is wrong with it. */
 FXT_DEF fxt_status fxt_utf8_count(const uint8_t *s, size_t len, size_t *count) {
     size_t i = 0, k = 0;
     uint32_t cp;
     unsigned n;
     while (i < len) {
-        fxt_status st = fxt_utf8_decode(s + i, len - i, &cp, &n);
-        if (st != FXT_OK) return st;
+        if (s[i] < 0x80) {
+            size_t end = fxt_utf8_ascii_end(s, len, i + 1);
+            k += end - i;
+            i = end;
+            continue;
+        }
+        n = fxt_utf8_valid_multibyte(s + i, len - i);
+        if (n == 0) return fxt_utf8_decode(s + i, len - i, &cp, &n);
         i += n;
         k++;
     }
@@ -785,6 +837,13 @@ FXT_DEF fxt_status fxt_utf8_byte_index_of_codepoint(const uint8_t *s, size_t len
             return FXT_OK;
         }
         if (i >= len) return FXT_NOT_FOUND;
+        if (s[i] < 0x80) {
+            size_t run = fxt_utf8_ascii_end(s, len, i + 1) - i;
+            if (run > which - k) run = which - k;
+            i += run;
+            k += run;
+            continue;
+        }
         fxt_status st = fxt_utf8_decode(s + i, len - i, &cp, &n);
         if (st != FXT_OK) return st;
         i += n;
@@ -1366,16 +1425,68 @@ FXT_DEF bool fxt_glob_one(const uint8_t *pat, size_t p_len, size_t p, const uint
         return true;
     }
 }
+/* The bytes that mean something in a pattern; outside a class, every other
+ * byte matches only itself. ']' is one only to end a class, but counting it
+ * keeps a closed class out of a literal run read from the back. */
+FXT_DEF bool fxt_glob_is_meta(uint8_t c) { return c == '*' || c == '?' || c == '[' || c == ']' || c == '\\'; }
+/* A quick no, before the matching proper. The bytes before a pattern's first
+ * meta byte can only match the text's first bytes, one each, and those after
+ * its last can only match the text's last: so the text must start with the
+ * one and end with the other, and hold both. True says nothing. */
+FXT_DEF bool fxt_glob_ends_fit(const uint8_t *pat, size_t p_len, const uint8_t *t, size_t t_len, fxt_glob_options o) {
+    size_t head = 0;
+    while (head < p_len && !fxt_glob_is_meta(pat[head])) head++;
+    if (head > t_len) return false;
+    for (size_t k = 0; k < head; k++)
+        if (!fxt_glob_eql(pat[k], t[k], o)) return false;
+    /* No meta byte at all: the text is the pattern or it is not. */
+    if (head == p_len) return t_len == p_len;
+    size_t tail = 0;
+    while (tail < p_len - head && !fxt_glob_is_meta(pat[p_len - 1 - tail])) tail++;
+    if (head + tail > t_len) return false;
+    for (size_t k = 1; k <= tail; k++)
+        if (!fxt_glob_eql(pat[p_len - k], t[t_len - k], o)) return false;
+    return true;
+}
+/* Where a star's next try can start: the first place from `from` that the
+ * byte after the star matches, t_len when there is none. Not for a
+ * continuation byte: a step of one codepoint steps over those and never over
+ * any other, so every place skipped is one the star would have tried and
+ * failed at. */
+FXT_DEF size_t fxt_glob_star_next(uint8_t c, const uint8_t *t, size_t t_len, size_t from, fxt_glob_options o) {
+    if (o.case_sensitive || !fxt_is_alpha(c)) {
+        /* A path component is short: a block search only pays past one block. */
+        if (t_len - from < 16) {
+            while (from < t_len && t[from] != c) from++;
+            return from;
+        }
+        size_t at;
+        return fxt_find_scalar_pos(t, t_len, from, c, &at) ? at : t_len;
+    }
+    uint8_t lower = fxt_to_lower(c);
+    while (from < t_len && fxt_to_lower(t[from]) != lower) from++;
+    return from;
+}
 FXT_DEF bool fxt_glob_segment(const uint8_t *pat, size_t p_len, const uint8_t *t, size_t t_len, fxt_glob_options o) {
+    if (!fxt_glob_ends_fit(pat, p_len, t, t_len, o)) return false;
     size_t p = 0, ti = 0, star_t = 0, ps, ts;
-    bool have_star = false;
+    bool have_star = false, star_skips = false;
     size_t star_p = 0;
     while (ti < t_len) {
         if (p < p_len && pat[p] == '*') {
             while (p < p_len && pat[p] == '*') p++;
+            /* A star that ends the pattern takes whatever is left. */
+            if (p == p_len) return true;
             have_star = true;
             star_p = p;
             star_t = ti;
+            /* A literal byte after it: straight to where that is. */
+            star_skips = !fxt_utf8_is_continuation(pat[p]) && pat[p] != '?' && pat[p] != '[' && pat[p] != '\\';
+            if (star_skips) {
+                star_t = fxt_glob_star_next(pat[p], t, t_len, star_t, o);
+                if (star_t >= t_len) return false;
+                ti = star_t;
+            }
             continue;
         }
         if (p < p_len && fxt_glob_one(pat, p_len, p, t, t_len, ti, o, &ps, &ts)) {
@@ -1385,6 +1496,10 @@ FXT_DEF bool fxt_glob_segment(const uint8_t *pat, size_t p_len, const uint8_t *t
         }
         if (!have_star || star_t >= t_len) return false;
         star_t += fxt_glob_codepoint_len(t, t_len, star_t);
+        if (star_skips) {
+            star_t = fxt_glob_star_next(pat[star_p], t, t_len, star_t, o);
+            if (star_t >= t_len) return false;
+        }
         p = star_p;
         ti = star_t;
     }
@@ -1404,7 +1519,27 @@ FXT_DEF bool fxt_glob_next_component(const uint8_t *s, size_t len, size_t *offse
     *out = fxt_span_make(start, i - start);
     return true;
 }
+/* fxt_glob_ends_fit for paths, at the end only. A last component that is
+ * not "**" can only match the text's last, so its literal tail must end the
+ * text, trailing separators aside: a filter on an extension turns most paths
+ * away here. (The head is not worth it: the first component's match finds
+ * a wrong one as soon.) */
+FXT_DEF bool fxt_glob_path_tail_fits(const uint8_t *pat, size_t p_len, const uint8_t *t, size_t t_len, fxt_glob_options o) {
+    uint8_t sep = o.separator;
+    size_t p_end = p_len, t_end = t_len;
+    while (p_end > 0 && pat[p_end - 1] == sep) p_end--;
+    size_t k = p_end;
+    while (k > 0 && pat[k - 1] != sep && !fxt_glob_is_meta(pat[k - 1])) k--;
+    if (k == p_end) return true;
+    while (t_end > 0 && t[t_end - 1] == sep) t_end--;
+    size_t tail = p_end - k;
+    if (tail > t_end) return false;
+    for (size_t j = 1; j <= tail; j++)
+        if (!fxt_glob_eql(pat[p_end - j], t[t_end - j], o)) return false;
+    return true;
+}
 FXT_DEF bool fxt_glob_components(const uint8_t *pat, size_t p_len, const uint8_t *t, size_t t_len, fxt_glob_options o) {
+    if (!fxt_glob_path_tail_fits(pat, p_len, t, t_len, o)) return false;
     size_t p_off = 0, t_off = 0, star_p = 0, star_t = 0;
     bool have_star = false;
     fxt_span tc, pc;
@@ -1581,8 +1716,7 @@ FXT_DEF uint16_t fxt_measure_each(void *context, uint32_t codepoint) {
 }
 /* A terminal's: combining marks and zero-width spaces none, East Asian wide
  * and emoji two, everything else one. */
-FXT_DEF uint16_t fxt_measure_monospace(void *context, uint32_t cp) {
-    (void)context;
+FXT_DEF uint16_t fxt_monospace_width(uint32_t cp) {
     if (cp == 0) return 0;
     if ((cp >= 0x0300 && cp <= 0x036F) || (cp >= 0x200B && cp <= 0x200F) || (cp >= 0xFE00 && cp <= 0xFE0F) ||
         (cp >= 0x20D0 && cp <= 0x20FF)) return 0;
@@ -1593,15 +1727,45 @@ FXT_DEF uint16_t fxt_measure_monospace(void *context, uint32_t cp) {
         (cp >= 0x20000 && cp <= 0x3FFFD)) return 2;
     return 1;
 }
+FXT_DEF uint16_t fxt_measure_monospace(void *context, uint32_t cp) {
+    (void)context;
+    return fxt_monospace_width(cp);
+}
+/* The two measures above by what they are, so a line of text is measured
+ * inline rather than through the pointer: 1 each, 2 monospace, 0 the
+ * caller's own. The widths are the functions' own either way. */
+FXT_DEF unsigned fxt_measure_kind(fxt_measure_fn measure) {
+    return measure == fxt_measure_each ? 1u : measure == fxt_measure_monospace ? 2u : 0u;
+}
+FXT_DEF uint16_t fxt_measure_by(unsigned kind, fxt_measure_fn measure, void *context, uint32_t cp) {
+    return kind == 1 ? (uint16_t)1 : kind == 2 ? fxt_monospace_width(cp) : measure(context, cp);
+}
 FXT_DEF size_t fxt_measure_text(const uint8_t *s, size_t len, fxt_measure_fn measure, void *context) {
     size_t total = 0, i = 0;
     uint32_t cp;
     unsigned n;
-    while (fxt_utf8_decode_lossy(s + i, len - i, &cp, &n)) {
-        total += measure(context, cp);
-        i += n;
+    switch (fxt_measure_kind(measure)) {
+    case 1:
+        /* One a codepoint: the codepoints counted, as fxt_utf8_count counts
+         * them but with a bad byte one of them too. */
+        while (fxt_utf8_decode_lossy(s + i, len - i, &cp, &n)) {
+            total += 1;
+            i += n;
+        }
+        return total;
+    case 2:
+        while (fxt_utf8_decode_lossy(s + i, len - i, &cp, &n)) {
+            total += fxt_monospace_width(cp);
+            i += n;
+        }
+        return total;
+    default:
+        while (fxt_utf8_decode_lossy(s + i, len - i, &cp, &n)) {
+            total += measure(context, cp);
+            i += n;
+        }
+        return total;
     }
-    return total;
 }
 FXT_DEF size_t fxt_wrap_trim_trailing(const uint8_t *s, size_t start, size_t end) {
     while (end > start && (s[end - 1] == ' ' || s[end - 1] == '\t')) end--;
@@ -1610,6 +1774,43 @@ FXT_DEF size_t fxt_wrap_trim_trailing(const uint8_t *s, size_t start, size_t end
 FXT_DEF size_t fxt_wrap_skip_spaces(const uint8_t *s, size_t len, size_t from) {
     while (from < len && (s[from] == ' ' || s[from] == '\t')) from++;
     return from;
+}
+/* A line that ends at i, where the character at i does not fit: at the last
+ * word end if there is one past start, else mid-word or after the word, as
+ * break_long_words says. */
+FXT_DEF bool fxt_wrap_break(const uint8_t *s, size_t len, size_t *index, size_t start, size_t i, bool have_word_end,
+                            size_t word_end, bool break_long_words, fxt_span *out) {
+    if (have_word_end && word_end > start) {
+        *index = fxt_wrap_skip_spaces(s, len, word_end);
+        *out = fxt_span_make(start, word_end - start);
+        return true;
+    }
+    if (break_long_words) {
+        *index = i;
+        *out = fxt_span_make(start, fxt_wrap_trim_trailing(s, start, i) - start);
+        return true;
+    }
+    size_t end = i;
+    while (end < len && s[end] != ' ' && s[end] != '\t' && s[end] != '\n') end++;
+    *index = fxt_wrap_skip_spaces(s, len, end);
+    *out = fxt_span_make(start, end - start);
+    return true;
+}
+/* The first index from i, below end, whose byte is a newline, a zero or not
+ * ASCII: where a line stops being one byte, one codepoint and one column per
+ * byte under the built-in measures. */
+FXT_DEF size_t fxt_wrap_plain_end(const uint8_t *s, size_t end, size_t i) {
+#if defined(FXT_VECTORS)
+    fxt_v16 newline = FXT_SPLAT16('\n'), zero = FXT_SPLAT16(0), high = FXT_SPLAT16(0x80);
+    for (; i + 16 <= end; i += 16) {
+        fxt_v16 v = fxt_load16(s + i);
+        fxt_v16 m = (fxt_v16)(v == newline) | (fxt_v16)(v == zero) | (v & high);
+        unsigned k = fxt_mask_first(m);
+        if (k < 16) return i + k;
+    }
+#endif
+    while (i < end && s[i] != '\n' && s[i] != 0 && s[i] < 0x80) i++;
+    return i;
 }
 /* The next line of text wrapped to width: at the last space that fits, or
  * mid-word when a word is wider than the line and break_long_words is set.
@@ -1621,6 +1822,47 @@ FXT_DEF bool fxt_wrap_next(const uint8_t *s, size_t len, size_t *index, size_t w
     bool have_word_end = false, previous_was_space = false;
     uint32_t cp;
     unsigned n;
+    unsigned kind = fxt_measure_kind(measure);
+    if (kind != 0) {
+        /* The built-in measures on plain ASCII, where every byte is one
+         * column: the line can only break at the first byte that is not a
+         * space from start + width on (start + 1 for a width of zero), so
+         * that is found by blocks rather than measured a byte at a time.
+         * Anything else on the way falls through to the loop below. */
+        size_t span = width > 0 ? width : 1;
+        size_t limit = span < len - start ? start + span : len;
+        size_t q = fxt_wrap_plain_end(s, limit, start);
+        if (q < limit && s[q] == '\n') {
+            *index = q + 1;
+            *out = fxt_span_make(start, fxt_wrap_trim_trailing(s, start, q) - start);
+            return true;
+        }
+        if (q == limit) {
+            i = fxt_wrap_skip_spaces(s, len, limit);
+            if (i == len) {
+                *index = len;
+                *out = fxt_span_make(start, fxt_wrap_trim_trailing(s, start, len) - start);
+                return true;
+            }
+            if (s[i] == '\n') {
+                *index = i + 1;
+                *out = fxt_span_make(start, fxt_wrap_trim_trailing(s, start, i) - start);
+                return true;
+            }
+            /* The character at i is a column too, so it does not fit: under
+             * each whatever it is, under monospace when it is ASCII and not
+             * a zero. Otherwise the loop below decides. */
+            if (s[i] != 0 && (kind == 1 || s[i] < 0x80)) {
+                /* The last run of spaces before i starts the last word end. */
+                size_t j = i;
+                while (j > start && s[j - 1] != ' ' && s[j - 1] != '\t') j--;
+                bool found = j > start;
+                while (j > start && (s[j - 1] == ' ' || s[j - 1] == '\t')) j--;
+                return fxt_wrap_break(s, len, index, start, i, found, j, break_long_words, out);
+            }
+        }
+        i = start;
+    }
     while (i < len) {
         fxt_utf8_decode_lossy(s + i, len - i, &cp, &n);
         if (cp == '\n') {
@@ -1629,24 +1871,9 @@ FXT_DEF bool fxt_wrap_next(const uint8_t *s, size_t len, size_t *index, size_t w
             return true;
         }
         bool is_space = cp == ' ' || cp == '\t';
-        size_t w = measure(context, cp);
-        if (!is_space && used + w > width && i > start) {
-            if (have_word_end && word_end > start) {
-                *index = fxt_wrap_skip_spaces(s, len, word_end);
-                *out = fxt_span_make(start, word_end - start);
-                return true;
-            }
-            if (break_long_words) {
-                *index = i;
-                *out = fxt_span_make(start, fxt_wrap_trim_trailing(s, start, i) - start);
-                return true;
-            }
-            size_t end = i;
-            while (end < len && s[end] != ' ' && s[end] != '\t' && s[end] != '\n') end++;
-            *index = fxt_wrap_skip_spaces(s, len, end);
-            *out = fxt_span_make(start, end - start);
-            return true;
-        }
+        size_t w = fxt_measure_by(kind, measure, context, cp);
+        if (!is_space && used + w > width && i > start)
+            return fxt_wrap_break(s, len, index, start, i, have_word_end, word_end, break_long_words, out);
         if (is_space && !previous_was_space) {
             word_end = i;
             have_word_end = true;

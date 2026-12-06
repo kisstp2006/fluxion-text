@@ -18,7 +18,9 @@ pub fn build(b: *std.Build) void {
     // The library as a C library: every function of the header exported
     // once, for C and for the .NET binding. `zig build native`.
     // The header needs no C library; a DLL needs its start-up code all the same.
-    const native_mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
+    // Optimised even in a debug build: it is the header's functions as calls
+    // for C and .NET, and nothing in it is stepped through from Zig.
+    const native_mod = b.createModule(.{ .target = target, .optimize = if (optimize == .debug) .fast else optimize, .link_libc = true });
     native_mod.addIncludePath(b.path("include"));
     native_mod.addCSourceFile(.{ .file = b.path("native/fluxion_text.c"), .flags = &c_flags });
     const native = b.addLibrary(.{ .name = "fluxion_text", .linkage = .dynamic, .root_module = native_mod });
@@ -84,6 +86,25 @@ pub fn build(b: *std.Build) void {
     run_example.step.dependOn(b.getInstallStep());
     const example_step = b.step("example", "Build and run the demo program");
     example_step.dependOn(&run_example.step);
+
+    // zig build bench [-- --out text.json]: UTF-8, fuzzy ranking, globs,
+    // wrapping and the rest timed on text made from a fixed seed. Always
+    // optimised, the library included: a debug build's timings say nothing.
+    const bench_optimize: std.lang.Optimize = if (optimize == .debug) .fast else optimize;
+    const bench = b.addExecutable(.{ .name = "fluxion-text-bench", .root_module = b.createModule(.{
+        .root_source_file = b.path("bench/bench.zig"),
+        .target = target,
+        .optimize = bench_optimize,
+        .imports = &.{.{ .name = "fluxion_text", .module = b.createModule(.{
+            .root_source_file = b.path("src/root.zig"),
+            .target = target,
+            .optimize = bench_optimize,
+            .imports = &.{.{ .name = "fluxion_text_c", .module = cApi(b, target, bench_optimize) }},
+        }) }},
+    }) });
+    const run_bench = b.addRunArtifact(bench);
+    run_bench.addPassthruArgs();
+    b.step("bench", "Time UTF-8, fuzzy matching, globs, wrapping and parsing").dependOn(&run_bench.step);
 
     // zig build docs -> zig-out/docs
     const docs_lib = b.addLibrary(.{

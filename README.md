@@ -321,6 +321,7 @@ const value = try p.takeInt(u32, .{});
 zig build test        # run the test suite
 zig build example     # build and run the demo tour
 zig build docs        # generate API docs into zig-out/docs
+zig build bench       # time the text work (-- --out text.json writes fluxion-bench-v1)
 ```
 
 ## Requirements

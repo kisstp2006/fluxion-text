@@ -326,6 +326,16 @@ public static unsafe partial class Native
     [SuppressGCTransition]
     public static partial byte fxt_utf8_decode_lossy(byte* s, nuint len, uint* cp, uint* n);
 
+    [LibraryImport(Library, EntryPoint = "fxt_utf8_ascii_end")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    [SuppressGCTransition]
+    public static partial nuint fxt_utf8_ascii_end(byte* s, nuint len, nuint i);
+
+    [LibraryImport(Library, EntryPoint = "fxt_utf8_valid_multibyte")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    [SuppressGCTransition]
+    public static partial uint fxt_utf8_valid_multibyte(byte* s, nuint len);
+
     [LibraryImport(Library, EntryPoint = "fxt_utf8_validate")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [SuppressGCTransition]
@@ -526,6 +536,21 @@ public static unsafe partial class Native
     [SuppressGCTransition]
     public static partial byte fxt_glob_one(byte* pat, nuint p_len, nuint p, byte* t, nuint t_len, nuint ti, GlobOptions o, nuint* p_step, nuint* t_step);
 
+    [LibraryImport(Library, EntryPoint = "fxt_glob_is_meta")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    [SuppressGCTransition]
+    public static partial byte fxt_glob_is_meta(byte c);
+
+    [LibraryImport(Library, EntryPoint = "fxt_glob_ends_fit")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    [SuppressGCTransition]
+    public static partial byte fxt_glob_ends_fit(byte* pat, nuint p_len, byte* t, nuint t_len, GlobOptions o);
+
+    [LibraryImport(Library, EntryPoint = "fxt_glob_star_next")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    [SuppressGCTransition]
+    public static partial nuint fxt_glob_star_next(byte c, byte* t, nuint t_len, nuint from, GlobOptions o);
+
     [LibraryImport(Library, EntryPoint = "fxt_glob_segment")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [SuppressGCTransition]
@@ -535,6 +560,11 @@ public static unsafe partial class Native
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [SuppressGCTransition]
     public static partial byte fxt_glob_next_component(byte* s, nuint len, nuint* offset, byte sep, Span* @out);
+
+    [LibraryImport(Library, EntryPoint = "fxt_glob_path_tail_fits")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    [SuppressGCTransition]
+    public static partial byte fxt_glob_path_tail_fits(byte* pat, nuint p_len, byte* t, nuint t_len, GlobOptions o);
 
     [LibraryImport(Library, EntryPoint = "fxt_glob_components")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -581,10 +611,25 @@ public static unsafe partial class Native
     [SuppressGCTransition]
     public static partial ushort fxt_measure_each(void* context, uint codepoint);
 
+    [LibraryImport(Library, EntryPoint = "fxt_monospace_width")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    [SuppressGCTransition]
+    public static partial ushort fxt_monospace_width(uint cp);
+
     [LibraryImport(Library, EntryPoint = "fxt_measure_monospace")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [SuppressGCTransition]
     public static partial ushort fxt_measure_monospace(void* context, uint cp);
+
+    [LibraryImport(Library, EntryPoint = "fxt_measure_kind")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    [SuppressGCTransition]
+    public static partial uint fxt_measure_kind(delegate* unmanaged[Cdecl]<void*, uint, ushort> measure);
+
+    [LibraryImport(Library, EntryPoint = "fxt_measure_by")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    [SuppressGCTransition]
+    public static partial ushort fxt_measure_by(uint kind, delegate* unmanaged[Cdecl]<void*, uint, ushort> measure, void* context, uint cp);
 
     [LibraryImport(Library, EntryPoint = "fxt_measure_text")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -600,6 +645,16 @@ public static unsafe partial class Native
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [SuppressGCTransition]
     public static partial nuint fxt_wrap_skip_spaces(byte* s, nuint len, nuint from);
+
+    [LibraryImport(Library, EntryPoint = "fxt_wrap_break")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    [SuppressGCTransition]
+    public static partial byte fxt_wrap_break(byte* s, nuint len, nuint* index, nuint start, nuint i, byte have_word_end, nuint word_end, byte break_long_words, Span* @out);
+
+    [LibraryImport(Library, EntryPoint = "fxt_wrap_plain_end")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    [SuppressGCTransition]
+    public static partial nuint fxt_wrap_plain_end(byte* s, nuint end, nuint i);
 
     [LibraryImport(Library, EntryPoint = "fxt_wrap_next")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
