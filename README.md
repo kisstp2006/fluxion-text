@@ -35,9 +35,11 @@ where the engine keeps its foundation modules:
 | `Code/Foundation/Strings/C3/` | The C3 module, `fluxion::foundation::text`. |
 | `Code/Foundation/Strings/Managed/` | The C# binding, `Fluxion.Text`, and its generator. |
 | `UnitTests/FoundationTest/Strings/` | The C, C3 and C# tests. |
+| `Tools/` | The build's helper scripts and generators, and the benchmark (`Tools/Bench/`, `zig build bench`). |
+| `Data/Samples/` | The examples. |
 
 - **Zig** (`src/`) is the header translated, made inline by
-  `tools/inline_c.zig` (LLVM leaves a translated function of any size as a
+  `Tools/inline_c.zig` (LLVM leaves a translated function of any size as a
   call), with `View`, `Parser`, `Builder` and the rest over it. `Builder`,
   `Interner` and `Fixed` stay Zig where they are about allocators and
   `std.Io.Writer`; turning digits into a float is `std.fmt.parseFloat`, which

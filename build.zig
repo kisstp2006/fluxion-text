@@ -89,7 +89,7 @@ pub fn build(b: *std.Build) void {
 
     // zig build example
     const example_mod = b.createModule(.{
-        .root_source_file = b.path("examples/demo.zig"),
+        .root_source_file = b.path("Data/Samples/demo.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{.{ .name = "fluxion_text", .module = mod }},
@@ -110,7 +110,7 @@ pub fn build(b: *std.Build) void {
     // optimised, the library included: a debug build's timings say nothing.
     const bench_optimize: std.lang.Optimize = if (optimize == .debug) .fast else optimize;
     const bench = b.addExecutable(.{ .name = "fluxion-text-bench", .root_module = b.createModule(.{
-        .root_source_file = b.path("bench/bench.zig"),
+        .root_source_file = b.path("Tools/Bench/bench.zig"),
         .target = target,
         .optimize = bench_optimize,
         .imports = &.{.{ .name = "fluxion_text", .module = b.createModule(.{
@@ -174,9 +174,9 @@ fn cApi(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Opti
     useFoundation(b, translate);
     // Inline, but for the two whose address is handed to the C (wrap's
     // measures) and the long-run scanners kept out of their callers: see
-    // tools/inline_c.zig.
+    // Tools/inline_c.zig.
     const tool = b.addExecutable(.{ .name = "inline_c", .root_module = b.createModule(.{
-        .root_source_file = b.path("tools/inline_c.zig"),
+        .root_source_file = b.path("Tools/inline_c.zig"),
         .target = b.graph.host,
         .optimize = .ReleaseSafe,
     }) });

@@ -18,8 +18,8 @@
         "Code",
         "UnitTests",
         "tests",
-        "tools",
-        "examples",
+        "Tools",
+        "Data",
         "README.md",
     },
 }
