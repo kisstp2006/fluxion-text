@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: CC0-1.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Where the Zig face of the library meets the C one: `Code/Foundation/Strings/fluxion_text.h`
 //! as Zig sees it, and the small conversions every method goes through.

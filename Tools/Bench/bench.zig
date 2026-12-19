@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: CC0-1.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Text work an engine does every frame or every keystroke, timed, on text
 //! made here from a fixed seed.

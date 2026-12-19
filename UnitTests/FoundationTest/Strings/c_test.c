@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: CC0-1.0 */
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
 
 /* The header from C: that it compiles clean at -Wpedantic, and a few results
  * a C caller would check first. The Zig tests in src/ go through every

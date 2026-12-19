@@ -354,7 +354,7 @@ Zig 0.17.0, which also compiles the C; the C# binding needs the .NET 10 SDK.
 
 ## License
 
-`SPDX-License-Identifier: CC0-1.0`
+`SPDX-License-Identifier: MIT OR Apache-2.0`
 
-[CC0 1.0 Universal](LICENSE) — public domain dedication. Do whatever you like
-with this, no attribution required.
+MIT OR Apache-2.0, at your option: [LICENSE-MIT](LICENSE-MIT) and
+[LICENSE-APACHE](LICENSE-APACHE).

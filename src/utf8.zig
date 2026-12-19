@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: CC0-1.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! UTF-8 primitives: encode, decode, validate, iterate, and boundary math.
 //!

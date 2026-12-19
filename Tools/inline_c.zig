@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: CC0-1.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Makes the translation of Code/Foundation/Strings/fluxion_text.h inline: every
 //! `pub fn fx_text_...(...) callconv(.c)` becomes `pub inline fn fx_text_...(...)`,

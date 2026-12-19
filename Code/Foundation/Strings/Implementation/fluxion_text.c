@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: CC0-1.0 */
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
 
 /* Every function of fluxion_text.h once more as a symbol, for a caller that
  * cannot inline a header: a DLL loaded by .NET, a static library linked by

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: CC0-1.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 <*
  Fluxion Text for C3: UTF-8, searching, numbers, asset paths, globs, fuzzy
  matching and word wrapping, through its C library (Code/Foundation/Strings/fluxion_text.h).

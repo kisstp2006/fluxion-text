@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: CC0-1.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Links the library for wasm32-freestanding, where there is no C library:
 //! the C core must need none.

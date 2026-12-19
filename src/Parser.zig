@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: CC0-1.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A cursor over UTF-8 text, for hand-written parsers and lexers.
 //!
